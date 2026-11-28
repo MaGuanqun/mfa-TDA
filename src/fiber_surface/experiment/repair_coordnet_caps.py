@@ -276,6 +276,13 @@ def finish_box_path(p, faces, labels, query, step):
         ticks = np.linspace(max(query.lo[free],x[free]-radius),min(query.hi[free],x[free]+radius),91)
         values = [value(t) for t in ticks]
         roots = [brentq(value,u,v) for u,v,s,t in zip(ticks,ticks[1:],values,values[1:]) if s*t<0]
+        # A crossing exactly at a sampled coordinate belongs to neither open
+        # bracket. An interval coincident with the field has no unique crossing.
+        for i, val in enumerate(values):
+            if val == 0 and ((i == 0 and values[1] != 0) or
+                             (i == len(values)-1 and values[-2] != 0) or
+                             (0 < i < len(values)-1 and values[i-1]*values[i+1] < 0)):
+                roots.append(ticks[i])
         if not roots:
             return None
         x[free] = min(roots,key=lambda t:abs(t-x[free]))
@@ -303,15 +310,8 @@ def finish_box_path(p, faces, labels, query, step):
     return p,faces,np.r_[labels,np.repeat(side+1,len(extra))]
 
 
-def prefer_saved_components(query, run, fine, repair_bin, q, g, qside):
-    config, donor = run_parameters(run), run_parameters(fine)
-    if any(config[k]!=donor[k] for k in ("model_digests","triangle","box_min","box_max","domain_min","domain_max")):
-        raise ValueError("Saved finer run has different models, range query or box")
-    p,f,l,corners = read_ply(fine/"volume_boundary.ply")
-    if any(corners):
-        raise ValueError("Finer run contains corner fibers")
-    f,l = f[l<=3],l[l<=3]
-    close_excursions(p,f,l,query,donor["step"])
+def repair_matching_components(query, run, repair_bin, q, g, qside, mesh, step, report):
+    p,f,l,corners = mesh
     ids,groups = component_ids(p,f),component_ids(q,g)
     taken = set()
     parts = []
@@ -333,10 +333,10 @@ def prefer_saved_components(query, run, fine, repair_bin, q, g, qside):
             def agree(a,b,tol):
                 return (len(a)==len(b)==0 or len(a)>0 and len(b)>0 and
                         max(cKDTree(a).query(b)[0].max(),cKDTree(b).query(a)[0].max())<tol)
-            if not agree(candidate,patch,1.4*donor["step"]):
+            if not agree(candidate,patch,1.4*step):
                 continue
             pm,cm = planes(patch,query),planes(candidate,query)
-            if not all(agree(candidate[cm[:,k]],patch[pm[:,k]],1.2*donor["step"]) for k in range(6)):
+            if not all(agree(candidate[cm[:,k]],patch[pm[:,k]],1.2*step) for k in range(6)):
                 continue
             newfaces = local.reshape(-1,3)
             newlabels = l[keep]
@@ -348,7 +348,7 @@ def prefer_saved_components(query, run, fine, repair_bin, q, g, qside):
                     if result.returncode:
                         continue
                     candidate,newfaces,newlabels,_ = read_ply(dest.with_suffix(".ply"))
-            restored = finish_box_path(candidate,newfaces,newlabels,query,donor["step"])
+            restored = finish_box_path(candidate,newfaces,newlabels,query,step)
             if restored is not None:
                 taken.add(match)
                 parts.append((group,restored))
@@ -358,11 +358,24 @@ def prefer_saved_components(query, run, fine, repair_bin, q, g, qside):
     for _,(p,f,l) in parts:
         points.append(p);faces.append(f+count);labels.append(l)
         count += len(p)
-    print("Reused finer native components",len(parts),"triangles",sum(len(v[1]) for _,v in parts),flush=True)
+    print(report,len(parts),"triangles",sum(len(v[1]) for _,v in parts),flush=True)
     return np.vstack(points),np.vstack(faces),np.concatenate(labels)
 
 
-def recover(query, run, field, output, fine=None, repair_bin=None):
+def prefer_saved_components(query, run, fine, repair_bin, q, g, qside):
+    config, donor = run_parameters(run), run_parameters(fine)
+    if any(config[k]!=donor[k] for k in ("model_digests","triangle","box_min","box_max","domain_min","domain_max")):
+        raise ValueError("Saved finer run has different models, range query or box")
+    p,f,l,corners = read_ply(fine/"volume_boundary.ply")
+    if any(corners):
+        raise ValueError("Finer run contains corner fibers")
+    f,l = f[l<=3],l[l<=3]
+    close_excursions(p,f,l,query,donor["step"])
+    return repair_matching_components(query,run,repair_bin,q,g,qside,(p,f,l,corners),donor["step"],
+                                      "Reused finer native components")
+
+
+def recover(query, run, field, output, fine=None, repair_bin=None, repair_native_rims=False):
     if field.ndim != 4 or field.shape[0] != 3 or min(field.shape[1:]) < 2:
         raise ValueError("Expected three signed range-edge sample grids")
     dims = np.array(field.shape[:0:-1])
@@ -371,8 +384,17 @@ def recover(query, run, field, output, fine=None, repair_bin=None):
     if not np.allclose(field[(slice(None),*probe[:,::-1].T)].T,query.values(xyz),rtol=1e-12,atol=1e-12):
         raise ValueError("Grid samples disagree with the staged field and query")
     p, f, label, corners = read_ply(run / "volume_boundary.ply")
-    if np.any(label > 3) or any(corners):
-        raise ValueError("Expected uncapped sides and disjoint range-edge surfaces")
+    if any(corners):
+        raise ValueError("Expected disjoint range-edge surfaces")
+    if np.any((label < 1) | (label > 9)):
+        raise ValueError("Expected side labels 1–3 and box-face labels 4–9")
+    if np.any(label > 3):
+        if not repair_native_rims:
+            raise ValueError("Expected uncapped side patches")
+        # Discard old caps; their edges are interior to the capped mesh and
+        # must be exposed before checking the side-to-box connection.
+        sides = label <= 3
+        f, label = f[sides], label[sides]
     step = run_parameters(run)["step"]
     close_excursions(p, f, label, query, step)
     ids = component_ids(p, f)
@@ -441,8 +463,21 @@ def recover(query, run, field, output, fine=None, repair_bin=None):
     extra_labels = qside[g[:,0]]
     if fine and len(g):
         q,g,extra_labels = prefer_saved_components(query,run,fine,repair_bin,q,g,qside)
-    write_ply(output, np.vstack([p,q]), np.vstack([f[retained],g+len(p)]),
-              np.r_[label[retained], extra_labels], corners)
+    elif repair_native_rims and len(g) and not retained.all():
+        # Only damaged components may be reinserted; healthy components are
+        # already retained below. The fitted side supplies missing contacts.
+        q,g,extra_labels = repair_matching_components(query,run,repair_bin,q,g,qside,
+                                                       (p,f[~retained],label[~retained],corners),step,
+                                                       "Reused native side components")
+    points = np.vstack([p,q])
+    faces = np.vstack([f[retained],g+len(p)])
+    if repair_native_rims:
+        edges = rim(faces,len(points))
+        on_face = planes(points,query)[edges].all(axis=1).any(axis=1)
+        if not on_face.all():
+            raise ValueError(f"{int((~on_face).sum())} exposed side edges still leave the box faces")
+        print("Verified side-to-box connections:",len(edges),"exposed edges on the box",flush=True)
+    write_ply(output, points, faces, np.r_[label[retained], extra_labels], corners)
 
 
 if __name__ == "__main__":
@@ -452,13 +487,16 @@ if __name__ == "__main__":
     parser.add_argument("--sample", nargs=3, type=int, metavar=("NX","NY","NT"))
     parser.add_argument("--output", type=Path, help="repaired uncapped side PLY")
     parser.add_argument("--workers", type=int, default=8)
-    parser.add_argument("--fine-run", type=Path, help="reuse matching native components from another saved march")
+    candidates = parser.add_mutually_exclusive_group()
+    candidates.add_argument("--fine-run", type=Path, help="reuse matching native components from another saved march")
+    candidates.add_argument("--repair-native-rims", action="store_true",
+                            help="repair matching components of this march and verify their exposed edges before capping")
     parser.add_argument("--repair-bin", type=Path, default=Path("build/src/fiber_surface/fiber_repair_boundary"))
     args = parser.parse_args()
     if not (args.sample or args.output):
         parser.error("Specify --sample, --output, or both")
-    if args.fine_run and not args.output:
-        parser.error("--fine-run needs a repaired mesh output")
+    if (args.fine_run or args.repair_native_rims) and not args.output:
+        parser.error("Component repair needs a mesh output")
     inputs = [args.grid,args.run/"volume_boundary.ply"]
     if args.fine_run:
         inputs.append(args.fine_run/"volume_boundary.ply")
@@ -474,4 +512,5 @@ if __name__ == "__main__":
             sample(query, args.sample, staging)
             staging.replace(args.grid)
     if args.output:
-        recover(query, args.run, np.load(args.grid, mmap_mode="r"), args.output,args.fine_run,args.repair_bin)
+        recover(query, args.run, np.load(args.grid, mmap_mode="r"), args.output,
+                args.fine_run, args.repair_bin, args.repair_native_rims)

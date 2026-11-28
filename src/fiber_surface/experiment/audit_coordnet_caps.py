@@ -69,12 +69,22 @@ def audit(run, mesh, spacing, workers):
         truth = query.batch(x).min(1) >= 0
         predicted = counts.ravel()>0
         contour = edges[np.max(np.abs(p[edges,d]-plane),axis=1)<1e-9]
-        error = distances(xy[truth != predicted], p[contour][:,:,[u,v]])
+        mismatches = xy[truth != predicted]
+        missing_rim = len(mismatches) if len(contour) == 0 else 0
+        error = None if missing_rim else distances(mismatches, p[contour][:,:,[u,v]])
+        a, b, c = uv_tris.transpose(1, 0, 2)
+        ab, ac = b - a, c - a
+        cap_area = np.abs(ab[:, 0]*ac[:, 1] - ab[:, 1]*ac[:, 0]).sum()/2
+        cell_area = (query.hi[u]-query.lo[u])*(query.hi[v]-query.lo[v])/len(x)
+        excess = int((predicted & ~truth).sum())
+        missed = int((~predicted & truth).sum())
         result[name] = dict(triangles=len(tris), samples=len(x), selected=int(truth.sum()),
-                            false_positive=int((predicted & ~truth).sum()),
-                            false_negative=int((~predicted & truth).sum()),
-                            max_mismatch_distance_to_rim=float(error.max(initial=0)),
-                            mismatches_beyond_h=int((error>config["step"]).sum()))
+                            false_positive=excess, false_negative=missed,
+                            cap_area=float(cap_area), field_area_estimate=float(truth.sum()*cell_area),
+                            excess_area_estimate=float(excess*cell_area), missing_area_estimate=float(missed*cell_area),
+                            mismatches_without_rim=missing_rim,
+                            max_mismatch_distance_to_rim=None if error is None else float(error.max(initial=0)),
+                            mismatches_beyond_h=None if error is None else int((error>config["step"]).sum()))
         print(name, result[name], flush=True)
     return result
 

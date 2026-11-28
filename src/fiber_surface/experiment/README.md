@@ -578,19 +578,24 @@ field, and field-projection distances from 20,000 area-weighted side samples
 in grid units. The reconstruction exports a surface. The production volume
 validator has its own orientation, corner and coverage tests.
 
-### Recovering box caps on the Gray–Scott CoordNet mesh
+### Repairing Gray–Scott boundary contacts with one march
 
-For a saved uncapped run whose range sides have no shared corner fibers,
-`repair_coordnet_caps.py` closes two-edge excursions and compares the remaining
-side components and their box edges with independently sampled field contours.
-It substitutes fitted components where the native mesh has interior openings
-or misses a contact. The cap assembler triangulates the resulting boundary
-loops, preserving their vertex IDs across seams.
+Start with the saved `h=0.01` Gray–Scott march. Its range sides have no shared
+corner fibers. With `--repair-native-rims`, the repair first exposes the side
+edges and closes short excursions off the box. It checks damaged components
+against the fitted field, including their contacts on each of the six faces.
+Where a native component matches, it tries to keep its triangles, fill local
+holes, and reconnect its rim on the box. Where contact or coverage is missing,
+it uses a field-fitted replacement for that component. Before writing the
+side mesh it checks that both endpoints of every exposed edge lie on a common
+box face.
 
-Run from the repository root on a compute node. Set `RUN` to the saved run,
-`OUT` to an existing output directory and `PYTHON` to the environment with
-PyTorch, NumPy, SciPy and scikit-image. The example uses the Gray–Scott box
-and a 0.005 recovery lattice for the 0.01 marching result.
+Run from the repository root in a fresh Slurm compute-node allocation. Set
+`RUN` to the saved run, `OUT` to an existing output directory and `PYTHON` to
+the environment with PyTorch, NumPy, SciPy and scikit-image. The repair
+samples the two fitted fields on a 0.005 lattice across the full Gray–Scott
+box and extracts reference patches from that grid to locate missing
+components and contacts. Its only advancing-front input is the 0.01 march.
 
 ```bash
 source ./load-env.sh
@@ -598,21 +603,60 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 scripts=src/fiber_surface/experiment
 workers=${SLURM_CPUS_PER_TASK:-8}
 "$PYTHON" "$scripts/repair_coordnet_caps.py" "$RUN" "$OUT/sides-grid.npy" \
-  --sample 401 401 201 --workers "$workers" --output "$OUT/sides.ply"
+  --sample 401 401 201 --workers "$workers" --repair-native-rims --output "$OUT/sides.ply"
 bin=build/src/fiber_surface/fiber_grid_recovery
-"$bin" cap-sides "$RUN/stages" "$OUT/sides.ply" "$OUT/capped"
-"$bin" audit "$RUN/stages" "$OUT/capped.ply" "$OUT/audit" --all-face-samples
-"$PYTHON" "$scripts/audit_coordnet_caps.py" "$RUN" "$OUT/capped.ply" \
+"$PYTHON" "$scripts/refine_coordnet_sides.py" "$RUN" "$OUT/sides.ply" "$OUT/refitted.ply" \
+  --repair --workers "$workers"
+"$PYTHON" "$scripts/refine_coordnet_sides.py" "$RUN" "$OUT/refitted.ply" "$OUT/rims.ply" \
+  --rim-tolerance 0.00001 --workers "$workers"
+"$bin" cap-sides "$RUN/stages" "$OUT/rims.ply" "$OUT/boundary"
+"$bin" audit "$RUN/stages" "$OUT/boundary.ply" "$OUT/audit" --all-face-samples
+"$PYTHON" "$scripts/audit_coordnet_caps.py" "$RUN" "$OUT/boundary.ply" \
   "$OUT/coverage.json" --spacing .0025 --workers "$workers"
 ```
 
-Omit `--sample` to reuse a completed grid. The audit reports edge incidence,
-triangle intersections and bounded projections for seven sites per triangle.
-The face comparison measures the distance of each membership disagreement
-from the side rim. The PLY keeps its volume-validation flag clear pending the
-separate volume validator.
+Omit `--sample` to reuse a completed field grid for the same models, box and
+query. The rim pass fits boundary-edge midpoints on their box faces. The cap
+assembler completes contours along the selected intervals of box edges,
+triangulates the resulting planar loops with their holes, and preserves the
+shared rim vertices. The surface audit checks edge incidence, intersections
+and bounded projections for seven sites per triangle. The face comparison
+reports triangle area, field-selected area estimated at cell centers, and
+estimated excess and missing area separately on each face. A large cap is
+appropriate wherever the field selects a large area. The PLY keeps its
+volume-validation flag clear pending the separate volume validator.
 
-Add `--fine-run "$FINE_RUN"` to prefer matching components from a saved finer
+On Gray–Scott Bubbles, frames 2–65, 86 exposed edges in the original
+`h=0.01` sides lay off the box. The repair recovered four of the twelve
+flagged components from the same march and used field-fitted patches for the
+other eight. All exposed edges then lay on domain faces, and cap assembly
+reported zero events. Across 2,560,000 face-center field evaluations at
+spacing 0.0025, 14 samples lay inside a cap but outside the selected field
+region, and 10 lay in the field region but outside a cap. All 24 were within
+0.00150 of a rim. The largest covered face was `x=1`, with triangle area
+0.241791 and estimated field-selected area 0.241781 in normalized coordinates.
+The closed surface had 473,916 triangles, zero nonmanifold edges or vertices,
+and zero self-intersections. All 3,072,797 side sites and 244,615 cap sites
+passed projection within the staged 0.01 distance tolerance. The maximum side
+normal deviation was 84.998 degrees against the staged 85-degree limit.
+The constrained tetrahedralization preserved every exterior triangle, 37
+material regions and 18 cavities. The exported VTK contained 721,268
+positive-volume tetrahedra with total volume 0.32955168. At the
+200 × 200 × 100 grid nodes, volume membership had IoU 0.980245 with the
+fitted fields.
+
+With an eight-physical-core AMD EPYC Bergamo budget, generating the recovery
+grid took 490.0 s, repairing the side connections 231.9 s, refitting the sides
+249.3 s, refining the rim chords 49.7 s and triangulating the six faces
+48.4 s. Shell inventory, tetrahedralization and VTK export with read-back
+took 5.4 s together. The estimated total from fitted fields to volume was
+124.7 min, summing nonoverlapping stage times and excluding the independent
+accuracy audits. The BC march contributed an estimated 68.0 min based on an
+eight-core pilot and a completed 32-core run. All other stage times were
+measured on eight cores.
+
+To reproduce the earlier two-march experiment, replace `--repair-native-rims`
+with `--fine-run "$FINE_RUN"` to prefer matching components from a saved finer
 march. The command checks the model digests, query, spatial coverage and all
 six face contacts before substituting a component. It uses
 `fiber_repair_boundary` for interior holes and fits missing corner contacts
