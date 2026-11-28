@@ -261,10 +261,16 @@ in grid order for reproducibility. The tracer skips an endpoint seed within
 range point. This radius defaults to `--spatial-tolerance`. `seeds_report.json` and the final report include the
 actual `discovery_grid_shape`; seed files save this shape for restart validation.
 
-The CoordNet marcher also uses TBB to predict several front edges concurrently.
-It checks each prediction against the current front and inserts triangles in
-queue order. For a Slurm run, allocate multiple CPUs per segment, launch each
-segment with `srun --cpu-bind=cores`, and set `OMP_NUM_THREADS=1`,
+The MFA and CoordNet marchers use TBB to predict several front edges concurrently.
+They check each prediction against the current front and insert triangles in queue
+order. Stitching can also try several cavity repairs concurrently. Both adapters
+cache values and Jacobians at repeated points. MFA obtains both in one spline
+decode per scalar variable and retains a cheaper decode for value-only queries.
+When both MFA variables have a single knot span per axis and degree at most two,
+the marcher predicts one edge at a time to avoid speculative work on these
+inexpensive polynomial patches.
+For a Slurm run, allocate multiple CPUs per segment and launch each segment with
+`srun --cpu-bind=cores`. For CoordNet, set `OMP_NUM_THREADS=1`,
 `MKL_NUM_THREADS=1`, and `OPENBLAS_NUM_THREADS=1` for the scalar network queries.
 
 When the corrected advance is shorter than `0.1 * step`, tracing saves the

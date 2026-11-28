@@ -6,6 +6,7 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib import font_manager
 from matplotlib.collections import PathCollection, PolyCollection
 from matplotlib.path import Path as MplPath
 from matplotlib.text import Text
@@ -233,6 +234,13 @@ def main():
     panel_caption(section, "Tetrahedral section at $z=0$", fontsize=10)
     save(fig, folder, "volume_cutaway")
 
+    # Matplotlib on WSL does not discover Windows fonts automatically.
+    for path in Path("/mnt/c/Windows/Fonts").glob("times*.ttf"):
+        font_manager.fontManager.addfont(path)
+    plt.rcParams.update({"font.family": "serif", "font.serif": ["Times New Roman", "Liberation Serif"],
+                         "mathtext.fontset": "custom", "mathtext.rm": "serif",
+                         "mathtext.it": "serif:italic", "mathtext.bf": "serif:bold",
+                         "mathtext.cal": "serif:italic"})
     fig, axes = plt.subplots(1, 4, figsize=(6.15, 2.25))
     fig.subplots_adjust(left=.015, right=.985, bottom=.10, top=.916, wspace=.015)
     key, surface, volume, section = axes
@@ -244,7 +252,8 @@ def main():
     draw_fiber_surface(surface, points, faces, labels, fibers, arrow_length=.23)
     draw_cutaway(volume, points, faces, labels, fibers, sections, arrow_length=0)
     draw_section(section, sections, show_exact=False)
-    headings = ("(a) Range triangle $(u,v)$", "(b) Fiber surface", "(c) Volume cutaway", "(d) Section at $z=0$")
+    headings = ("(A) Range triangle $(u,v)$", "(B) Fiber surface",
+                "(C) Volume cutaway", "(D) Section at $z=0$")
     for ax, heading in zip(axes, headings):
         panel_caption(ax, heading, fontsize=10)
     for label in fig.findobj(Text):

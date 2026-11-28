@@ -58,9 +58,13 @@ public:
         decoder_.FastVolPt(param_,value_,scratch_,data_.tmesh.tensor_prods[0]);
         return value_[0];
     }
-    Point<double> gradient(const Point<double>& p) {
-        if(!parameter(p))return Point<double>::Constant(std::numeric_limits<double>::quiet_NaN());
-        decoder_.FastGrad(param_,scratch_,data_.tmesh.tensor_prods[0],gradient_);
+    Point<double> gradient(const Point<double>& p, double* value=nullptr) {
+        if(!parameter(p)) {
+            const double nan=std::numeric_limits<double>::quiet_NaN();
+            if(value) *value=nan;
+            return Point<double>::Constant(nan);
+        }
+        decoder_.FastGrad(param_,scratch_,data_.tmesh.tensor_prods[0],gradient_,value);
         // MFA differentiates with respect to u in [0,1]. Apply dx/du scaling.
         return gradient_.cwiseQuotient(extent_);
     }
@@ -103,6 +107,10 @@ public:
         return h;
     }
     const Block<double>& block() const {return model_->block();}
+    bool single_span_at_most_quadratic() const {
+        const auto& controls=data_.tmesh.tensor_prods[0].nctrl_pts;
+        return data_.p.maxCoeff()<=2 && (controls.array()==data_.p.array()+1).all();
+    }
 private:
     static const mfa::MFA_Data<double>& checked_data(const Block<double>& b,int variable) {
         if(!b.mfa || b.dom_dim!=3 || variable<0 || variable>=b.mfa->nvars())

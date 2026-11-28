@@ -485,7 +485,7 @@ bool Extractor::advance(const Edge& e, Prediction p) {
 
 void Extractor::grow() {
     std::deque<Edge> queue; for (const auto& e:fronts()) queue.push_back(e);
-    const size_t width=field_.value_jacobian ?
+    const size_t width=field_.value_jacobian && field_.parallel_front_predictions ?
         std::clamp(tbb::this_task_arena::max_concurrency(),1,64) : 1;
     std::vector<Edge> edges;
     std::vector<std::optional<Prediction>> proposals;

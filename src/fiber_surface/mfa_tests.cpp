@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <tbb/global_control.h>
 #include <tbb/parallel_for.h>
+#include <tbb/task_arena.h>
 
 using namespace fiber_surface;
 static void require(bool ok,const std::string& message) { if (!ok) throw std::runtime_error(message); }
@@ -62,6 +63,10 @@ int main(int argc,char** argv) {
         const auto file=(dir/"sphere.mfa").string(); diy::io::write_blocks(file,world,writer,&Block<double>::save);
         auto model=std::make_shared<marching_triangles::MfaModel>(file,world);
         Field field=mfa_field(model,model,0,1);
+        require(bool(field.value_jacobian),"Missing combined MFA value and Jacobian");
+        const auto outside=field.sample(origin-extent);
+        require(outside.value.array().isNaN().all() && outside.jacobian.array().isNaN().all(),
+                "Out-of-domain combined MFA sample");
         for (const auto& x:discovery_grid(field.box,4)) {
             require((field.value(x)-Range(x.squaredNorm(),x[2])).norm()<1e-10,"MFA values");
             Jacobian j; j.row(0)=2*x.transpose(); j.row(1)=Vec::UnitZ();
@@ -72,6 +77,8 @@ int main(int argc,char** argv) {
         Options sampling;
         require(discovery_shape(field,sampling)==SeedShape{7,11,14},"Default MFA counts scale with physical lengths");
         auto multi=mfa_field(model,model,2,3);
+        require(!field.parallel_front_predictions && multi.parallel_front_predictions,
+                "Unexpected front scheduling for single-span quadratic or multi-span MFA");
         require(discovery_shape(multi,sampling)==discovery_shape(field,sampling),"MFA counts are independent of degree and span count");
         sampling.seed_grid=0;
         require(discovery_shape(multi,sampling)==SeedShape{7,11,14},"Zero selects default proportional MFA counts");
@@ -89,6 +96,9 @@ int main(int argc,char** argv) {
             for (const Field* candidate:{&field,&multi}) {
                 require((candidate->value(x)-Range(x.squaredNorm(),x[2])).norm()<1e-9,"Parallel MFA values");
                 Jacobian j; j.row(0)=2*x.transpose(); j.row(1)=Vec::UnitZ();
+                const auto sample=candidate->sample(x);
+                require((sample.value-candidate->value(x)).norm()<1e-9 &&
+                        (sample.jacobian-j).norm()<1e-9,"Combined MFA value and physical Jacobian");
                 require((candidate->jacobian(x)-j).norm()<1e-9,"Parallel MFA gradients");
                 const auto h=candidate->hessians(x);
                 require((h[0]-2*Hessian::Identity()).norm()<1e-9 && h[1].norm()<1e-9,"Parallel MFA Hessians");
@@ -106,7 +116,16 @@ int main(int argc,char** argv) {
         }
         const auto parallel=find_seeds(field,segment,options);
         require(serial.surface==parallel.surface && serial.endpoints==parallel.endpoints,"MFA parallel seed ordering/values");
-        auto result=Extractor(field,segment,options).run(); auto report=evaluate(result,field,segment,options);
+        tbb::task_arena one(1),four(4);
+        multi.box=field.box;
+        const auto reference=one.execute([&] { return Extractor(multi,segment,options).run(); });
+        const auto threaded=four.execute([&] { return Extractor(multi,segment,options).run(); });
+        require(!reference.mesh.triangles.empty() && threaded.mesh.vertices==reference.mesh.vertices &&
+                threaded.mesh.triangles==reference.mesh.triangles && threaded.fiber_edges==reference.fiber_edges &&
+                threaded.box_edges==reference.box_edges,
+                "Parallel MFA extraction changed the mesh");
+        auto result=Extractor(field,segment,options).run();
+        auto report=evaluate(result,field,segment,options);
         write_outputs((dir/"sphere").string(),result,report,field,segment,options);
         require(report.complete(result) && report.components==1 && report.topology.euler_characteristic==1,"MFA truncated sphere extraction");
         require(result.fibers.size()==1 && result.fibers.front().closed,"MFA circle boundary");

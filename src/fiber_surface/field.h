@@ -59,8 +59,9 @@ struct Field {
     std::function<Jacobian(const Vec&)> jacobian;
     std::function<std::array<Hessian, 2>(const Vec&)> hessians;
     Box box;
-    // CoordNet can return both from the same forward pass.
+    // MFA and CoordNet reuse first-order samples across parallel front predictions.
     std::function<FirstOrderSample(const Vec&)> value_jacobian;
+    bool parallel_front_predictions = true;
     FirstOrderSample sample(const Vec& x) const {
         return value_jacobian ? value_jacobian(x) : FirstOrderSample{value(x),jacobian(x)};
     }

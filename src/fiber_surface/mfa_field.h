@@ -1,5 +1,6 @@
 #pragma once
 #include "field.h"
+#include "sample_cache.h"
 #include "../isosurface/mfa_field.h"
 #include <tbb/enumerable_thread_specific.h>
 
@@ -19,8 +20,24 @@ inline Field mfa_field(std::shared_ptr<marching_triangles::MfaModel> first,
     auto workers=std::make_shared<tbb::enumerable_thread_specific<Pair>>([f,g] {
         return Pair{std::make_shared<Evaluator>(*f),std::make_shared<Evaluator>(*g)};
     });
+    // FastVolPt and FastGrad can round values differently. Keep value-only
+    // queries on FastVolPt regardless of cache contents or thread scheduling.
     field.value=[workers](const Vec& x) { auto& e=workers->local(); return Range(e.first->value(x),e.second->value(x)); };
-    field.jacobian=[workers](const Vec& x) { auto& e=workers->local(); Jacobian j; j.row(0)=e.first->gradient(x).transpose(); j.row(1)=e.second->gradient(x).transpose(); return j; };
+    auto cache=std::make_shared<SampleCache>();
+    field.value_jacobian=[workers,cache](const Vec& x) {
+        if (auto cached=cache->find(x)) return *cached;
+        auto& e=workers->local();
+        FirstOrderSample result;
+        result.jacobian.row(0)=e.first->gradient(x,&result.value[0]).transpose();
+        result.jacobian.row(1)=e.second->gradient(x,&result.value[1]).transpose();
+        cache->save(x,result);
+        return result;
+    };
+    field.jacobian=[sample=field.value_jacobian](const Vec& x) { return sample(x).jacobian; };
+    // On small polynomial patches, speculative decodes and TBB dispatch can
+    // cost more than predicting the next edge directly.
+    field.parallel_front_predictions=!(f->single_span_at_most_quadratic() &&
+                                       g->single_span_at_most_quadratic());
     field.hessians=[workers](const Vec& x) { auto& e=workers->local(); return std::array<Hessian,2>{e.first->hessian(x),e.second->hessian(x)}; };
     return field;
 }
