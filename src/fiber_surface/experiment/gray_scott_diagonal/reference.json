@@ -49,8 +49,8 @@
       "sha256": "cead85cdc2370d698f469c42347751f813cd79ef3218870b7b06e996a431890f"
     },
     "fiber_volume.vtk": {
-      "bytes": 24027146,
-      "sha256": "b98e5aba01f10ea9be455e0f69a9c3a7af641d65f60fe1b71dc794181644916b"
+      "bytes": 37462532,
+      "sha256": "8daf7a0b1d883791341ba95cd427533d65ae17609f3c7b8813d1e37c85139b30"
     }
   },
   "repair": {

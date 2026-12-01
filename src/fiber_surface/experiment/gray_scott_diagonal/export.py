@@ -7,7 +7,50 @@ from pathlib import Path
 
 import numpy as np
 import vtk
+from scipy.spatial import cKDTree
 from vtk.util.numpy_support import numpy_to_vtk, numpy_to_vtkIdTypeArray, vtk_to_numpy
+
+def boundary_edge_ids(surface_path, points, tets):
+    """Transfer surface EdgeIds to each exterior face in vtkTetra.GetFace order."""
+    reader = vtk.vtkPolyDataReader()
+    reader.SetFileName(str(surface_path))
+    reader.Update()
+    surface = reader.GetOutput()
+    labels = surface.GetCellData().GetArray("EdgeIds")
+    if reader.GetErrorCode() or labels is None:
+        raise ValueError(f"Could not read surface EdgeIds from {surface_path}")
+    edge_ids = vtk_to_numpy(labels)
+    offsets = vtk_to_numpy(surface.GetPolys().GetOffsetsArray())
+    if (not np.all(np.diff(offsets) == 3) or edge_ids.shape != (len(offsets) - 1,)
+            or edge_ids.dtype.kind not in "iu" or np.any((edge_ids < 0) | (edge_ids > 3))):
+        raise ValueError("Expected a triangle surface with one range-edge or cap ID per cell")
+
+    # TetGen reorders vertices. Join the meshes by exact coordinates and unordered triangles.
+    surface_points = vtk_to_numpy(surface.GetPoints().GetData())
+    _, point_ids = cKDTree(points).query(surface_points)
+    np.testing.assert_array_equal(points[point_ids], surface_points)
+    triangles = vtk_to_numpy(surface.GetPolys().GetConnectivityArray()).reshape(-1, 3)
+    surface_faces = np.sort(point_ids[triangles], axis=1)
+    surface_order = np.lexsort(surface_faces.T[::-1])
+
+    tetra = vtk.vtkTetra()
+    for vertex in range(4):
+        tetra.GetPointIds().SetId(vertex, vertex)
+    local_faces = [[tetra.GetFace(face).GetPointId(i) for i in range(3)] for face in range(4)]
+    faces = np.sort(tets[:, local_faces].reshape(-1, 3), axis=1)
+    unique_faces, first, uses = np.unique(faces, axis=0, return_index=True, return_counts=True)
+    if np.any(uses > 2):
+        raise ValueError("Nonmanifold tetrahedron face")
+    exterior = uses == 1
+    np.testing.assert_array_equal(unique_faces[exterior], surface_faces[surface_order])
+
+    face_ids = np.full((len(tets), 4), -1, dtype=np.int32)
+    face_ids.ravel()[first[exterior]] = edge_ids[surface_order]
+    cell_ids = face_ids.max(axis=1)
+    mixed = np.any((face_ids >= 0) & (face_ids != cell_ids[:, None]), axis=1)
+    cell_ids[mixed] = -2
+    return cell_ids, face_ids
+
 
 out=Path(sys.argv[1])
 tree=json.loads((out/'containment.json').read_text())
@@ -42,6 +85,11 @@ grid.SetCells(vtk.VTK_TETRA,vtk_cells)
 ids=numpy_to_vtk(region_ids,deep=True)
 ids.SetName('RegionId')
 grid.GetCellData().SetScalars(ids)
+edge_ids, face_edge_ids = boundary_edge_ids(out / "fiber_surface.vtk", xyz, connectivity)
+for name, values in (("EdgeIds", edge_ids), ("FaceEdgeIds", face_edge_ids)):
+    array = numpy_to_vtk(values, deep=True)
+    array.SetName(name)
+    grid.GetCellData().AddArray(array)
 path=out/'fiber_volume.vtk'
 temporary=path.with_name('writing_volume.vtk')
 writer=vtk.vtkUnstructuredGridWriter()
@@ -59,6 +107,11 @@ assert np.array_equal(vtk_to_numpy(mesh.GetPoints().GetData()),xyz)
 assert mesh.GetNumberOfCells()==len(connectivity)
 assert np.all(vtk_to_numpy(mesh.GetCellTypesArray())==vtk.VTK_TETRA)
 assert np.array_equal(vtk_to_numpy(mesh.GetCellData().GetScalars()),region_ids)
+for name, expected_ids in (("EdgeIds", edge_ids), ("FaceEdgeIds", face_edge_ids)):
+    array = mesh.GetCellData().GetArray(name)
+    if array is None:
+        raise ValueError(f"Missing volume cell array {name}")
+    np.testing.assert_array_equal(vtk_to_numpy(array), expected_ids)
 assert np.all(np.diff(vtk_to_numpy(mesh.GetCells().GetOffsetsArray()))==4)
 read_cells=vtk_to_numpy(mesh.GetCells().GetConnectivityArray()).reshape(-1,4)
 assert np.array_equal(read_cells,connectivity)
@@ -101,6 +154,8 @@ stats=dict(filename=path.name,sha256=checksum,bytes=temporary.stat().st_size,
            min_cell_volume=float(vol.min()),max_cell_volume=float(vol.max()),job=os.environ['SLURM_JOB_ID'],
            node=socket.gethostname(),tetgen_version='1.6.0',vtk_version=vtk.vtkVersion.GetVTKVersion(),
            checks=['Read-back equality of all points, tetrahedra, and RegionId values',
+                   'Exact EdgeIds transfer from every surface triangle to its exterior tetrahedron face',
+                   'Read-back equality of cell EdgeIds and all four FaceEdgeIds components',
                    'One or two uses per face; opposite orientation on every interior pair',
                    'Outward boundary orientation and complete original-facet coverage in each region',
                    'Positive VTK cell volumes; regional tetrahedral and signed boundary volumes agree',
