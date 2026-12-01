@@ -21,21 +21,9 @@ export GS_RUN
 out="$GS_RUN"
 py=${GS_PYTHON:-$HOME/enter/envs/siren/bin/python}
 bin="$PWD/build/src/fiber_surface"
-if [[ ! -x "$bin/fiber_grid_recovery" || ! -x "$bin/fiber_repair_boundary" ]]; then
-    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-flto=auto" -Dmfa_thread=tbb
-    cmake --build build -j 3 --target fiber_grid_recovery fiber_repair_boundary
-fi
 test -s "$out/fine/grid.json"
 echo "Slurm $SLURM_JOB_ID on $SLURMD_NODENAME"
 "$py" "$pkg/provenance.py"
-"$bin/fiber_repair_boundary" "$out/stages" "$out/inputs/stitched.ply" "$out/rim" --repair
-"$py" "$pkg/snap.py"
-"$py" "$pkg/local_front.py"
-# Four unresolved face contours are expected at this intermediate assembly.
-rc=0
-"$bin/fiber_grid_recovery" cap-sides "$out/stages" "$out/fronts/refined.ply" "$out/partial" || rc=$?
-[[ $rc == 2 ]]
-"$py" "$pkg/diagonals.py"
 ln -s diagonal-fill.ply "$out/volume_boundary.ply"
 "$py" "$exp/repair_coordnet_caps.py" "$out" "$out/recovery-grid.npy" --repair-native-rims \
     --workers 20 --output "$out/recovered-sides.ply" | tee "$out/contacts.log"

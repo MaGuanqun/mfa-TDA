@@ -1,11 +1,19 @@
 #!/bin/bash
-# Submit from the repository root. Each submission gets a new output directory.
+# Submit from the repository root. The original experiment used two CPU families.
 set -euo pipefail
 pkg=src/fiber_surface/experiment/gray_scott_diagonal
 test -r "$pkg/inputs.tar.gz"
 mkdir -p build/gray-scott-bubbles
 out=$(mktemp -d "$PWD/build/gray-scott-bubbles/diagonal-replay.XXXXXXXX")
-sample=$(sbatch --parsable --output="$out/sample-%j.log" "$pkg/sample.sbatch" "$out")
-replay=$(sbatch --parsable --dependency="afterok:${sample%%;*}" --kill-on-invalid-dep=yes \
-    --output="$out/replay-%j.log" "$pkg/replay.sbatch" "$out")
-printf 'Sampling job %s\nReconstruction job %s\nResults %s\n' "$sample" "$replay" "$out"
+echo "Results $out"
+submit_stage() {
+    local stage=$1
+    shift
+    sbatch --parsable --kill-on-invalid-dep=yes --output="$out/$stage-%j.log" "$@" "$pkg/$stage.sbatch" "$out"
+}
+prepare=$(submit_stage prepare)
+sample=$(submit_stage sample --dependency="afterok:${prepare%%;*}")
+fronts=$(submit_stage fronts --dependency="afterok:${prepare%%;*}")
+replay=$(submit_stage replay --dependency="afterok:${sample%%;*}:${fronts%%;*}")
+printf 'Input preparation %s\nField sampling %s\nFronts and diagonals %s\nVolume and metrics %s\n' \
+    "$prepare" "$sample" "$fronts" "$replay"
