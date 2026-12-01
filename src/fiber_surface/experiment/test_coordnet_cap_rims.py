@@ -40,11 +40,9 @@ class CapRimTest(unittest.TestCase):
         top = np.array([[0.,0,1], [1,0,1], [1,1,1], [0,1,1]])
         faces = np.array([[0,1,2], [0,2,3], [4,5,6], [4,6,7]])
         tags = np.array([1,1,9,9])
-        with (patch.object(cap_audit, "run_parameters", return_value={"step": .1}),
-              patch.object(cap_audit, "Query", return_value=PlanarSide()),
-              patch.object(cap_audit, "read_ply") as read):
+        with patch.object(cap_audit, "read_ply") as read:
             read.return_value = np.vstack([side, top]), faces, tags, (0,0,0)
-            areas = cap_audit.audit(None, None, .25, 1)
+            areas = cap_audit.compare_faces(PlanarSide(), .1, None, .25)
             self.assertEqual(areas["tmax"]["excess_area_estimate"], .5)
             self.assertEqual(areas["tmax"]["missing_area_estimate"], 0.)
             self.assertGreater(areas["tmax"]["mismatches_beyond_h"], 0)
@@ -53,7 +51,7 @@ class CapRimTest(unittest.TestCase):
 
             top[:,0] *= .5
             read.return_value = np.vstack([side, top]), faces, tags, (0,0,0)
-            selected = cap_audit.audit(None, None, .25, 1)["tmax"]
+            selected = cap_audit.compare_faces(PlanarSide(), .1, None, .25)["tmax"]
             self.assertEqual(selected["cap_area"], .5)
             self.assertEqual(selected["excess_area_estimate"], 0.)
             self.assertEqual(selected["missing_area_estimate"], 0.)

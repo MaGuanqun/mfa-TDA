@@ -11,6 +11,7 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Circle, Patch, Rectangle
 import numpy as np
 from vtkmodules.vtkIOXML import vtkXMLPolyDataReader
+from vtkmodules.util.numpy_support import vtk_to_numpy
 
 from evaluate_hurricane_isabel import horizontal_cut
 from join_isabel_refinements import read_ply
@@ -105,7 +106,15 @@ def main():
     if len(raw_paths)!=1:
         raise ValueError(f"Expected one native half-step boundary in {half}")
     raw = read_ply(raw_paths[0])[:3]
-    ref, _ = shell_edges(*read_ply(half/"site325/ref.03125.ply")[:3])
+    reader = vtkXMLPolyDataReader()
+    reader.SetFileName(str(args.build/"isabel-pocket-ttk/pocket-ttk.vtp"))
+    reader.Update()
+    pocket = reader.GetOutput()
+    if not pocket.GetNumberOfPolys():
+        raise ValueError("Generate the local TTK pocket reference before plotting")
+    ref, _ = shell_edges(vtk_to_numpy(pocket.GetPoints().GetData()),
+                         vtk_to_numpy(pocket.GetPolys().GetConnectivityArray()).reshape(-1, 3),
+                         vtk_to_numpy(pocket.GetCellData().GetArray("patch")))
 
     plt.rcParams.update({"font.family":"DejaVu Sans", "font.size":7.5, "pdf.fonttype":42,
                          "axes.linewidth":.45, "xtick.major.width":.45,"ytick.major.width":.45,
@@ -119,7 +128,7 @@ def main():
     zoom(fig.add_axes([.520,.567,.190,.344]), raw, ref, "Before repair")
     zoom(fig.add_axes([.756,.567,.190,.344]), fitted, ref, "After repair")
     zoom_keys = [Line2D([],[],color=c,lw=w,ls=s,label=t) for c,w,s,t in
-                 [(REFERENCE,2.6,"-","Reference"),(INK,1.3,"-","Shared seam"),(OPEN,1.2,"--","Open edge")]]
+                 [(REFERENCE,2.6,"-","Local TTK"),(INK,1.3,"-","Shared seam"),(OPEN,1.2,"--","Open edge")]]
     fig.legend(handles=zoom_keys,loc="center",bbox_to_anchor=(.737,.535),
                ncol=3,frameon=False,fontsize=6.8,handlelength=1.5,columnspacing=1.)
     heading(.482,.475,"(c)  Vortex street · upward flow at $t=14.1$")

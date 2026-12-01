@@ -1,11 +1,10 @@
-// Experimental side-surface reconstruction on a regular lattice of fitted-field samples.
-// Two adjacent tetrahedra refer to a crossing by its grid edge/face and range side/corner.
+// Field sampling, cap assembly and mesh-to-field checks for saved boundary meshes.
 #include "../pipeline.h"
 #include "../volume.h"
-#include "../cli.h"
 #include "../corrector.h"
 #include <tbb/parallel_for.h>
 #include <tbb/enumerable_thread_specific.h>
+#include <tbb/global_control.h>
 #include <cstdint>
 #include <iostream>
 #include <map>
@@ -13,270 +12,41 @@
 
 using namespace fiber_surface;
 namespace {
-using Key=std::array<std::int64_t,4>;
-struct Node {std::int64_t id; Vec x; Range f;};
-struct Refinement {Vec lo,hi; double step;};
-double positive_spacing(const std::string& arg) {
-    size_t end=0;
-    const double value=std::stod(arg,&end);
-    if(end!=arg.size() || !std::isfinite(value) || value<=0) throw std::invalid_argument("Invalid grid spacing");
-    return value;
+// Local binary stream used by cap_field.py. A signed int32 gives the batch
+// size (negative requests derivatives), followed by native float64 xyz rows.
+// Keep model/MPI diagnostics on their usual streams, separate from the reply.
+void sample_field(const Field& field,int workers,const std::string& destination) {
+    if(workers<1) throw std::invalid_argument("Expected a positive worker count");
+    tbb::global_control limit(tbb::global_control::max_allowed_parallelism,workers);
+    std::ofstream out(destination,std::ios::binary);
+    out.exceptions(std::ios::badbit | std::ios::failbit);
+    std::int32_t count;
+    while(std::cin.read(reinterpret_cast<char*>(&count),sizeof(count))) {
+        if(count==0 || count < -65536 || count > 65536)
+            throw std::invalid_argument("Invalid field sample batch size");
+        const int n=std::abs(count), stride=count<0 ? 8 : 2;
+        std::vector<double> points(3*n),result(stride*n);
+        if(!std::cin.read(reinterpret_cast<char*>(points.data()),points.size()*sizeof(double)))
+            throw std::runtime_error("Truncated field sample coordinates");
+        tbb::parallel_for(0,n,[&](int i) {
+            const Vec x=Eigen::Map<const Vec>(points.data()+3*i);
+            if(!field.box.contains(x)) throw std::invalid_argument("Field sample outside the staged box");
+            double* row=result.data()+stride*i;
+            Eigen::Map<Range> value(row);
+            if(count>0) value=field.value(x);
+            else {
+                const auto sample=field.sample(x);
+                value=sample.value;
+                Eigen::Map<Eigen::Matrix<double,2,3,Eigen::RowMajor>> jacobian(row+2);
+                jacobian=sample.jacobian;
+                if(!jacobian.allFinite()) throw std::runtime_error("Nonfinite field gradient");
+            }
+            if(!value.allFinite()) throw std::runtime_error("Nonfinite field value");
+        });
+        out.write(reinterpret_cast<const char*>(result.data()),result.size()*sizeof(double)).flush();
+    }
+    if(!std::cin.eof() || std::cin.gcount()) throw std::runtime_error("Invalid field sample header");
 }
-double determinant(const Range& a,const Range& b) {return a.x()*b.y()-a.y()*b.x();}
-
-class GridSurface {
-    const RangeTriangle& query;
-    const Corrector& solver;
-    VolumeBoundary result;
-    std::map<Key,int> crossings;
-    const bool fit;
-    const bool carrier_fit;
-    const bool guard_fit;
-    size_t failed_carriers=0;
-    std::vector<Range> targets;
-    std::vector<Vec> linear_vertices;
-    std::pair<int,bool> vertex(const Key& key,const Vec& point,const Range& value) {
-        if(result.mesh.vertices.size()>=size_t(std::numeric_limits<int>::max()))
-            throw std::runtime_error("Surface exceeds mesh vertex index range");
-        const auto [it,added]=crossings.emplace(key,int(result.mesh.vertices.size()));
-        if(added) {
-            result.mesh.vertices.push_back(point);
-            if(fit) targets.push_back(value);
-            if(carrier_fit) linear_vertices.push_back(point);
-        }
-        return {it->second,added};
-    }
-    // Bracket the side root on the same grid edge that the linear cut used.
-    bool fit_edge(Vec& point,const Node& a,const Node& b,const Segment& side,double t) const {
-        const Vec edge=b.x-a.x;
-        const bool positive=side.phi(a.f)>0;
-        double left=0,right=1;
-        for(int k=0;k<64;++k) {
-            const Vec x=a.x+t*edge;
-            const Range value=solver.field.value(x);
-            const double residual=side.phi(value);
-            if(std::abs(residual)<=1e-11) {
-                if(!Segment::contains_parameter(side.parameter(value))) return false;
-                point=x;return true;
-            }
-            if((residual>0)==positive) left=t; else right=t;
-            const double derivative=side.gradient(solver.field.jacobian(x)).dot(edge);
-            const double next=derivative!=0 ? t-residual/derivative : left;
-            t=next>left && next<right ? next : (left+right)/2;
-        }
-        return false;
-    }
-    // Holding the grid face fixed gives a two-dimensional corner-root solve.
-    bool fit_corner(Vec& point,const Node& a,const Node& b,const Node& c,const Range& target) const {
-        const Vec ab=b.x-a.x,ac=c.x-a.x,n=ab.cross(ac);
-        Vec trial=point;
-        const double limit=std::max({ab.norm(),ac.norm(),(c.x-b.x).norm()});
-        const unsigned fixed=solver.field.box.faces(a.x,0)&solver.field.box.faces(b.x,0)&solver.field.box.faces(c.x,0);
-        if(!solver.fiber(trial,target,n.normalized(),point,limit,fixed)) return false;
-        const Vec v=trial-a.x;
-        if(std::abs(n.normalized().dot(v))>1e-10*limit) return false;
-        const double u=v.cross(ac).dot(n)/n.squaredNorm(),w=ab.cross(v).dot(n)/n.squaredNorm();
-        if(!(u>0 && w>0 && u+w<1)) return false;
-        point=trial;return true;
-    }
-    void restore_conflicts(double eps) {
-        auto& points=result.mesh.vertices;
-        const auto& faces=result.mesh.triangles;
-        size_t total_restored=0;
-        for(;;) {
-            std::set<int> restore;
-            auto mark=[&](const Triangle& face) {
-                for(int id:face) if(points[id]!=linear_vertices[id]) restore.insert(id);
-            };
-            for(const auto& t:faces) {
-                const Vec a=points[t[1]]-points[t[0]],b=points[t[2]]-points[t[0]],normal=a.cross(b);
-                const Vec original=(linear_vertices[t[1]]-linear_vertices[t[0]]).cross(linear_vertices[t[2]]-linear_vertices[t[0]]);
-                if(normal.norm()<=eps*std::max(a.norm(),b.norm()) || normal.dot(original)<=0) {
-                    if(points[t[0]]==linear_vertices[t[0]] && points[t[1]]==linear_vertices[t[1]] && points[t[2]]==linear_vertices[t[2]])
-                        throw std::runtime_error("Degenerate linear grid face at the audit tolerance");
-                    mark(t);
-                }
-            }
-            if(restore.empty()) {
-                marching_triangles::visit_triangle_intersections(points,faces,eps,[&](size_t a,size_t b) {
-                    mark(faces[a]);mark(faces[b]);
-                });
-            }
-            if(restore.empty()) break;
-            // A vertex returns to its linear position only once. Recheck nearby
-            // triangles through the next global pass before accepting the edit.
-            for(int id:restore) points[id]=linear_vertices[id];
-            total_restored+=restore.size();
-        }
-        std::cout<<"Fitted vertices restored after face checks: "<<total_restored<<std::endl;
-    }
-    void polygon(std::vector<int>& ids,const Vec& outward,int label) {
-        if(ids.empty()) return;
-        if(ids.size()<3 || outward.norm()==0)
-            throw std::runtime_error("Nontransverse cut in a grid tetrahedron");
-        const auto& points=carrier_fit ? linear_vertices : result.mesh.vertices;
-        Vec center=Vec::Zero();
-        for(int i:ids) center+=points[i];
-        center/=double(ids.size());
-        const Vec u=(points[ids[0]]-center).normalized(), v=outward.normalized().cross(u);
-        auto angle=[&](int i) {const Vec p=points[i]-center; return std::atan2(p.dot(v),p.dot(u));};
-        std::sort(ids.begin(),ids.end(),[&](int a,int b){return angle(a)<angle(b);});
-        for(size_t j=1;j+1<ids.size();++j) {
-            result.mesh.triangles.push_back({ids[0],ids[j],ids[j+1]});
-            result.patches.push_back(label+1);
-        }
-    }
-    void tet(const std::array<Node,4>& n,const std::array<int,3>& axes,const Vec& step) {
-        std::array<std::vector<int>,3> cuts;
-        for(int side=0;side<3;++side) {
-            const auto& s=query.sides[side];
-            std::array<double,4> phi;
-            for(int i=0;i<4;++i) phi[i]=s.phi(n[i].f);
-            if(*std::min_element(phi.begin(),phi.end())>0 || *std::max_element(phi.begin(),phi.end())<0) continue;
-            for(int i=0;i<4;++i) for(int j=i+1;j<4;++j) {
-                if(phi[i]*phi[j]>0) continue;
-                if(phi[i]==0 && phi[j]==0) throw std::runtime_error("Range side coincides with a grid edge");
-                const double t=phi[i]/(phi[i]-phi[j]);
-                const double parameter=s.parameter(n[i].f+t*(n[j].f-n[i].f));
-                if(parameter<0 || parameter>1) continue;
-                if(t==0 || t==1 || parameter==0 || parameter==1)
-                    throw std::runtime_error("Range query meets a grid vertex or a corner meets a grid edge");
-                const auto [id,added]=vertex({side,n[i].id,n[j].id,-1},n[i].x+t*(n[j].x-n[i].x),s.a+parameter*s.d);
-                if(carrier_fit && added && !fit_edge(result.mesh.vertices[id],n[i],n[j],s,t)) ++failed_carriers;
-                cuts[side].push_back(id);
-            }
-        }
-        for(int i=0;i<2;++i) for(int j=i+1;j<3;++j) for(int k=j+1;k<4;++k) {
-            const Range a=n[j].f-n[i].f,b=n[k].f-n[i].f;
-            const double det=determinant(a,b);
-            for(int corner=0;corner<3;++corner) {
-                const Range d=query.corners[corner]-n[i].f;
-                if(det==0) {
-                    if(determinant(a,d)==0 && determinant(b,d)==0 &&
-                       (query.corners[corner].array()>=n[i].f.cwiseMin(n[j].f).cwiseMin(n[k].f).array()).all() &&
-                       (query.corners[corner].array()<=n[i].f.cwiseMax(n[j].f).cwiseMax(n[k].f).array()).all())
-                        throw std::runtime_error("Corner has a nontransverse preimage on a grid face");
-                    continue;
-                }
-                const double u=determinant(d,b)/det, v=determinant(a,d)/det;
-                if(u<0 || v<0 || u+v>1) continue;
-                if(u==0 || v==0 || u+v==1) throw std::runtime_error("Corner meets a grid edge");
-                const auto [id,added]=vertex({3+corner,n[i].id,n[j].id,n[k].id},n[i].x+u*(n[j].x-n[i].x)+v*(n[k].x-n[i].x),query.corners[corner]);
-                if(carrier_fit && added && !fit_corner(result.mesh.vertices[id],n[i],n[j],n[k],query.corners[corner])) {
-                    ++failed_carriers;
-                    // A corner fiber can cross a different grid face in the
-                    // fitted model. Try its interior root before the global
-                    // orientation/intersection pass decides which moves to keep.
-                    Vec& x=result.mesh.vertices[id];
-                    const unsigned fixed=solver.field.box.faces(x,solver.options.step*1e-10);
-                    Vec trial=x,tangent;
-                    if(guard_fit && solver.tangent(x,tangent) && solver.fiber(trial,query.corners[corner],tangent,x,
-                            std::min(step.norm(),solver.options.spatial_tolerance),fixed)) x=trial;
-                }
-                cuts[corner].push_back(id);
-                cuts[(corner+2)%3].push_back(id);
-            }
-        }
-        for(int side=0;side<3;++side) {
-            if(cuts[side].empty()) continue;
-            Vec outward;
-            for(int j=0;j<3;++j) outward[axes[j]]=-query.sides[side].n.dot(n[j+1].f-n[j].f)/step[axes[j]];
-            polygon(cuts[side],outward,side);
-        }
-    }
-public:
-    GridSurface(const RangeTriangle& range,const Corrector& corrector,const std::string& mode)
-        :query(range),solver(corrector),fit(mode=="fit-grid"),
-         carrier_fit(mode=="carrier-grid" || mode=="recover-grid"),guard_fit(mode=="recover-grid") {}
-    VolumeBoundary run(const Field& field,const Options& options,double spacing,const std::optional<Refinement>& refined) {
-        const Vec extent=field.box.max-field.box.min;
-        const Vec counts=(extent/spacing).array().ceil();
-        if(!counts.allFinite() || counts.maxCoeff()>1000000) throw std::runtime_error("Requested grid is too large");
-        if(refined && (!field.box.contains(refined->lo) || !field.box.contains(refined->hi) ||
-           (refined->lo.array()>=refined->hi.array()).any() || refined->step>=spacing))
-            throw std::invalid_argument("Refinement requires an interior interval and a finer spacing");
-        // Subdivide full coordinate planes. Shared faces on the refined interval's
-        // boundary retain identical nodes in both cells, including away from the box.
-        std::array<std::vector<double>,3> positions;
-        Eigen::Vector3i cells;
-        for(int d=0;d<3;++d) {
-            auto& axis=positions[d];
-            axis.push_back(field.box.min[d]);
-            const double base_step=extent[d]/counts[d];
-            for(int i=1;i<=int(counts[d]);++i) {
-                const double left=axis.back(),right=i==int(counts[d])?field.box.max[d]:field.box.min[d]+i*base_step;
-                const double pieces=refined && left<refined->hi[d] && right>refined->lo[d] ?
-                    std::ceil((right-left)/refined->step) : 1.;
-                if(axis.size()+pieces>1000001) throw std::runtime_error("Requested refined axis is too large");
-                for(int j=1;j<int(pieces);++j) axis.push_back(left+(right-left)*(j/pieces));
-                axis.push_back(right);
-            }
-            cells[d]=int(axis.size())-1;
-        }
-        if((cells.cast<double>().array()+1).prod()>double(std::numeric_limits<std::int64_t>::max()/2))
-            throw std::runtime_error("Requested grid exceeds addressable dimensions");
-        const int nx=cells.x()+1,ny=cells.y()+1;
-        const std::int64_t plane=std::int64_t(nx)*ny;
-        std::vector<Range> lower(plane),upper(plane);
-        auto coord=[&](int d,int i){return positions[d][i];};
-        std::cout<<"Grid nodes: "<<nx<<" x "<<ny<<" x "<<(cells.z()+1)<<std::endl;
-        auto sample=[&](int z,std::vector<Range>& slab) {
-            tbb::parallel_for(0,ny,[&](int y) {
-                for(int x=0;x<nx;++x) {
-                    Range f=field.value(Vec(coord(0,x),coord(1,y),coord(2,z)));
-                    if(!f.allFinite()) throw std::runtime_error("Nonfinite field sample");
-                    slab[std::int64_t(y)*nx+x]=f;
-                }
-            });
-        };
-        sample(0,lower);
-        for(int z=0;z<cells.z();++z) {
-            sample(z+1,upper);
-            for(int y=0;y<cells.y();++y) for(int x=0;x<cells.x();++x) {
-                std::array<Node,8> cube;
-                for(int m=0;m<8;++m) {
-                    int xx=x+(m&1),yy=y+((m>>1)&1),zz=z+(m>>2);
-                    const auto index=std::int64_t(yy)*nx+xx;
-                    cube[m]={plane*zz+index,Vec(coord(0,xx),coord(1,yy),coord(2,zz)),(m&4?upper:lower)[index]};
-                }
-                bool possible=true,crossed=false;
-                for(const auto& side:query.sides) {
-                    double low=side.phi(cube[0].f),high=low;
-                    for(int m=1;m<8;++m) {const double v=side.phi(cube[m].f);low=std::min(low,v);high=std::max(high,v);}
-                    if(high<0) {possible=false;break;}
-                    if(low<=0) crossed=true;
-                }
-                if(!possible || !crossed) continue;
-                std::array<int,3> axes{0,1,2};
-                do {
-                    const int a=1<<axes[0],b=a|(1<<axes[1]);
-                    tet({cube[0],cube[a],cube[b],cube[7]},axes,cube[7].x-cube[0].x);
-                } while(std::next_permutation(axes.begin(),axes.end()));
-            }
-            lower.swap(upper);
-        }
-        crossings.clear();
-        if(fit) {
-            // Fit both range coordinates, including the along-side coordinate.
-            // Shared seams have one vertex and one common corner target. Validate
-            // the deformed triangles separately, since a Newton step can fold a sheet.
-            size_t failed=0;
-            for(size_t i=0;i<targets.size();++i) {
-                const Vec start=result.mesh.vertices[i];
-                Vec point=start,tangent;
-                const unsigned box_faces=field.box.faces(start,options.step*1e-10);
-                if(solver.tangent(start,tangent) && solver.fiber(point,targets[i],tangent,start,
-                        std::min(spacing,options.spatial_tolerance),box_faces))
-                    result.mesh.vertices[i]=point;
-                else ++failed;
-            }
-            std::cout<<"Range fits failed: "<<failed<<" of "<<targets.size()<<std::endl;
-        }
-        if(carrier_fit) std::cout<<"Carrier fits failed: "<<failed_carriers<<" of "<<result.mesh.vertices.size()<<std::endl;
-        if(guard_fit) restore_conflicts(options.step*1e-8);
-        return std::move(result);
-    }
-};
 
 void audit(const VolumeBoundary& surface,const Field& field,const RangeTriangle& query,const Options& options,
            const std::string& prefix,bool all_samples) {
@@ -468,13 +238,17 @@ void audit(const VolumeBoundary& surface,const Field& field,const RangeTriangle&
 
 int main(int argc,char** argv) {
     try {
-        if(argc!=5 && argc!=6 && argc!=9)
-            throw std::invalid_argument("Use: grid|fit-grid|carrier-grid|recover-grid STAGES SPACING PREFIX [--refine LO HI SPACING], cap-sides STAGES SIDES.ply PREFIX, project-samples STAGES SAMPLES.txt PREFIX, or audit STAGES INPUT.ply PREFIX [--all-face-samples]");
+        if(argc!=5 && argc!=6)
+            throw std::invalid_argument("Use: sample-field STAGES WORKERS OUTPUT, cap-sides STAGES SIDES.ply PREFIX, project-samples STAGES SAMPLES.txt PREFIX, or audit STAGES INPUT.ply PREFIX [--all-face-samples]");
         const auto config=read_config(argv[2]);
         if(config.curve.size()!=3 || !config.curve.closed()) throw std::invalid_argument("Expected a closed range triangle");
         const auto field=load_field(config,true);
-        RangeTriangle range(config.curve.point(0),config.curve.point(1),config.curve.point(2));
         const std::string mode=argv[1],prefix=argv[4];
+        if(mode=="sample-field" && argc==5) {
+            sample_field(field.field,std::stoi(argv[3]),prefix);
+            return 0;
+        }
+        RangeTriangle range(config.curve.point(0),config.curve.point(1),config.curve.point(2));
         VolumeBoundary boundary;
         if(mode=="project-samples" && argc==5) {
             std::ifstream input(argv[3]);
@@ -499,17 +273,7 @@ int main(int argc,char** argv) {
             return failed?2:0;
         }
         const bool all_samples=argc==6 && std::string(argv[5])=="--all-face-samples";
-        if((mode=="grid" || mode=="fit-grid" || mode=="carrier-grid" || mode=="recover-grid") && (argc==5 || argc==9)) {
-            std::optional<Refinement> refinement;
-            if(argc==9) {
-                if(std::string(argv[5])!="--refine") throw std::invalid_argument("Expected --refine LO HI SPACING");
-                refinement=Refinement{coordinates<3>(argv[6]),coordinates<3>(argv[7]),positive_spacing(argv[8])};
-            }
-            const Corrector solver{field.field,range.sides[0],config.options};
-            boundary=GridSurface(range,solver,mode).run(field.field,config.options,positive_spacing(argv[3]),refinement);
-            // Side patches only. A closed surrogate alone does not validate a fitted-field volume.
-            write_boundary_ply(prefix+".ply",boundary,false);
-        } else if(mode=="cap-sides" && argc==5) {
+        if(mode=="cap-sides" && argc==5) {
             auto input=read_boundary_ply(argv[3],true);
             Result sides;
             sides.box_contact_triangles=input.box_contact_triangles;

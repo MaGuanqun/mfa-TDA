@@ -9,13 +9,15 @@ import shlex
 import numpy as np
 
 
-def run_parameters(run):
+def run_parameters(run, *, for_caps=False):
     config = (run / "stages/run.conf").read_bytes()
     lines = [shlex.split(line) for line in config.decode().splitlines()]
     fields = {row[0]: row[1:] for row in lines if row}
-    if (fields["model"] != ["coordnet"] or fields.get("polyline") != ["4"]
-            or fields["FIBER_SURFACE_CONFIG"] != ["3"]):
-        raise ValueError("Expected a staged CoordNet run with a three-sided query")
+    model = fields["model"][0]
+    versions = {"coordnet": ["3"], "mfa": ["2"]} if for_caps else {"coordnet": ["3"]}
+    if (model not in versions or fields["FIBER_SURFACE_CONFIG"] != versions[model]
+            or fields.get("polyline") != ["4"]):
+        raise ValueError(f"Expected a staged {' or '.join(versions)} run with a three-sided query")
     start = lines.index(["polyline", "4"]) + 1
     polygon = np.array(lines[start:start + 4], dtype=float)
     if polygon.shape != (4, 2) or not np.array_equal(polygon[0], polygon[3]):
@@ -23,12 +25,18 @@ def run_parameters(run):
     a, b = polygon[1:3] - polygon[0]
     if a[0]*b[1] <= a[1]*b[0]:
         raise ValueError("Expected counterclockwise corners in model-output units")
-    return dict(config_sha256=hashlib.sha256(config).hexdigest(),
+    keys = ["box_min", "box_max"]
+    if model == "coordnet":
+        keys.extend(("domain_min", "domain_max"))
+    meta = dict(config_sha256=hashlib.sha256(config).hexdigest(),
                 models=[fields[k][0] for k in ("first", "second")],
                 model_digests=[fields[k][1] for k in ("first", "second")],
                 triangle=polygon[:3].tolist(), step=float(fields["options"][0]),
-                **{k: list(map(float, fields[k]))
-                   for k in ("box_min", "box_max", "domain_min", "domain_max")})
+                **{k: list(map(float, fields[k])) for k in keys})
+    if for_caps:
+        meta.update(model=model, stages=run / "stages", variables=list(map(int, fields["variables"])),
+                    blocks=list(map(int, fields["blocks"])))
+    return meta
 
 
 def read_grid(folder):

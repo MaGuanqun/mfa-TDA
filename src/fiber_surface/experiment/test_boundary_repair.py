@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 
+from strip_test_fixture import write_strip_sides
+
 seed, grid, repair, refine = sys.argv[1:]
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
@@ -15,7 +17,8 @@ with tempfile.TemporaryDirectory() as tmp:
                     '--min', '-1,-1,-1', '--max', '1,1,1', '--seed-grid', '3', '--step', '.5',
                     '--polyline', '-.287,-.133;.611,-.227;.094,.539;-.287,-.133'], check=True)
     prism = work / 'prism'
-    subprocess.run([grid, 'grid', stages, '.25', prism], check=True)
+    write_strip_sides(prism.with_suffix('.ply'), [(-.287, -.133), (.611, -.227), (.094, .539)])
+    subprocess.run([grid, 'audit', stages, prism.with_suffix('.ply'), prism], check=True)
     header, payload = prism.with_suffix('.ply').read_bytes().split(b'end_header\n', 1)
     vertex_count = int(re.search(rb'element vertex (\d+)', header)[1])
     count = int(re.search(rb'element face (\d+)', header)[1])

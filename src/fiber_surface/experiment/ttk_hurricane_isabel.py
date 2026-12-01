@@ -21,18 +21,19 @@ LO = np.zeros(3)
 HI = np.asarray(DIMS) - 1
 
 
-def sampled_image(folder):
+def sampled_image(folder, dims=DIMS, lo=LO, hi=HI):
+    spacing = (hi - lo) / (np.asarray(dims) - 1)
     image = vtk.vtkImageData()
-    image.SetDimensions(*DIMS)
-    image.SetOrigin(*LO)
-    image.SetSpacing(1, 1, 1)
+    image.SetDimensions(*dims)
+    image.SetOrigin(*lo)
+    image.SetSpacing(*spacing)
     image.mapped_fields = []  # Keep the zero-copy buffers alive as long as the VTK image.
     models = {}
     for stem, name in FIELDS:
         meta = json.loads((folder / f"{stem}.json").read_text())
         if (meta["backend"] != "mfa" or meta["dataset"] != "hurricane_isabel_3d"
-                or meta["dimensions"] != list(DIMS) or meta["sample_min"] != LO.tolist()
-                or meta["sample_max"] != HI.tolist() or meta["spacing"] != [1, 1, 1]
+                or meta["dimensions"] != list(dims) or meta["sample_min"] != lo.tolist()
+                or meta["sample_max"] != hi.tolist() or meta["spacing"] != spacing.tolist()
                 or meta["layout"] != "t,y,x" or meta["dtype"] != "<f8"):
             raise ValueError(f"Unexpected MFA sample grid in {stem}.json")
         data = np.memmap(folder / f"{stem}.bin", mode="r", dtype=meta["dtype"])

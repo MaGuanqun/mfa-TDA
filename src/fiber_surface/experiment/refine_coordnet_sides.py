@@ -1,14 +1,15 @@
-"""Locate and repair local side-facet errors against a staged CoordNet field."""
+"""Locate and repair local side-facet errors against a staged MFA or CoordNet field."""
 import argparse
 from hashlib import sha256
 from pathlib import Path
 import shlex
 
 import numpy as np
-import torch
 
-from repair_coordnet_caps import Query, component_ids, read_ply, run_parameters, write_ply
+from cap_field import Query, run_parameters
 from fit_coordnet_tube import Tube
+from join_isabel_refinements import read_ply, write_ply
+from repair_coordnet_caps import component_ids
 
 
 def settings(run):
@@ -35,22 +36,6 @@ class SideField(Query):
         self.solve=config.get('solve',1e-10)
         self.derivative=config.get('derivative',1e-10)
         self.iterations=config.get('iterations',40)
-
-    def differential(self,p):
-        x = torch.from_numpy(((p-self.origin)*self.scale-1)[:,::-1].copy()).requires_grad_(True)
-        values, gradients = [], []
-        for model in self.models:
-            y = model(x).reshape(-1)
-            values.append(y.detach().numpy())
-            gradients.append(torch.autograd.grad(y.sum(),x)[0].numpy()[:,::-1]*self.scale)
-        phi = np.stack(values,axis=1)@self.normal.T-self.offset
-        jac = np.einsum('ki,nij->nkj', self.normal, np.stack(gradients,axis=1))
-        return phi,jac
-
-    def derivatives(self,p):
-        blocks = np.array_split(p,max(1,(len(p)+1023)//1024))
-        vals,grads = zip(*self.pool.map(self.differential,blocks))
-        return np.concatenate(vals),np.concatenate(grads)
 
     def project(self,p,side,phi,jac,spatial,step,*,follow_wall=False):
         """Check Newton roots. Mesh edits also have to pass with the original, interior-only steps."""
@@ -133,9 +118,7 @@ def inspect(field,p,f,labels,rows,step,spatial):
     return cos,valid
 
 
-def diagnose(run,mesh,output,workers):
-    config=settings(run)
-    query=SideField(config,workers)
+def diagnose(query,config,mesh,output):
     p,f,l,_=read_ply(mesh)
     rows=np.flatnonzero(l<=3)
     cos,ok=inspect(query,p,f,l,rows,config['step'],query.spatial)
@@ -193,10 +176,8 @@ def edge_points(field,p,edges,sides,step):
     return x,ok
 
 
-def tighten_rims(run,mesh,output,workers,tolerance,angle):
+def tighten_rims(field,cfg,mesh,output,tolerance,angle):
     """Split curved rim chords while checking both new side facets on the fitted field."""
-    cfg=settings(run)
-    field=SideField(cfg,workers)
     p,f,l,c=read_ply(mesh)
     side=l<=3
     f,l=f[side],l[side]
@@ -206,6 +187,8 @@ def tighten_rims(run,mesh,output,workers,tolerance,angle):
         keys=edges.min(2).astype(np.int64)*len(p)+edges.max(2)
         _,first,count=np.unique(keys.ravel(),return_index=True,return_counts=True)
         faces,local=np.divmod(first[count==1],3)
+        if not len(faces):
+            break
         a,b,cid=f[faces,local],f[faces,(local+1)%3],f[faces,(local+2)%3]
         on=((p[a]==field.lo)&(p[b]==field.lo)) | ((p[a]==field.hi)&(p[b]==field.hi))
         if not on.any(1).all():
@@ -330,9 +313,7 @@ def move_vertices(field,p,f,l,cos,ok,step,threshold):
     return count
 
 
-def repair(run,mesh,output,workers,angle,diagnostic):
-    cfg=settings(run)
-    field=SideField(cfg,workers)
+def repair(field,cfg,mesh,output,angle,diagnostic):
     p,f,l,c=read_ply(mesh)
     if any(c):
         raise ValueError("This component repair requires disjoint range sides")
@@ -362,6 +343,8 @@ def repair(run,mesh,output,workers,angle,diagnostic):
     f,l,cos,ok=f[rows[keep]],l[rows[keep]],cos[keep],ok[keep]
     threshold=np.cos(np.deg2rad(angle))
     for k in range(22):
+        if not len(cos):
+            break
         bad=(cos.min(1)<threshold)|~ok.all(1)
         print('Pass',k,'flagged',bad.sum(),'failed',int((~ok).sum()),
               'angle',np.rad2deg(np.arccos(cos.min().clip(-1,1))),flush=True)
@@ -394,14 +377,16 @@ if __name__=="__main__":
         parser.error("Choose a separate output path")
     if args.use_diagnostic and not args.repair:
         parser.error("--use-diagnostic requires --repair")
-    angle=args.angle if args.angle is not None else settings(args.run)['angle']
+    config=settings(args.run)
+    angle=args.angle if args.angle is not None else config['angle']
     if not 0<angle<90 or args.workers<1:
         parser.error("Expected a positive worker count and an angle between 0 and 90 degrees")
-    if args.rim_tolerance is not None:
-        if args.rim_tolerance<=0:
-            parser.error("Rim tolerance must be positive")
-        tighten_rims(args.run,args.mesh,args.output,args.workers,args.rim_tolerance,angle)
-    elif args.repair:
-        repair(args.run,args.mesh,args.output,args.workers,angle,args.use_diagnostic)
-    else:
-        diagnose(args.run,args.mesh,args.output,args.workers)
+    if args.rim_tolerance is not None and args.rim_tolerance<=0:
+        parser.error("Rim tolerance must be positive")
+    with SideField(config,args.workers) as field:
+        if args.rim_tolerance is not None:
+            tighten_rims(field,config,args.mesh,args.output,args.rim_tolerance,angle)
+        elif args.repair:
+            repair(field,config,args.mesh,args.output,angle,args.use_diagnostic)
+        else:
+            diagnose(field,config,args.mesh,args.output)

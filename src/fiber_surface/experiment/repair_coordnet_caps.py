@@ -1,6 +1,5 @@
 """Recover incomplete side components before assembling caps from shared boundary edges."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -10,45 +9,9 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 from scipy.optimize import brentq
-from skimage.measure import marching_cubes
-import torch
 
+from cap_field import Query, run_parameters
 from join_isabel_refinements import read_ply, write_ply
-from sample_coordnet_grid import run_parameters
-
-
-class Query:
-    def __init__(self, config, workers):
-        self.lo, self.hi = np.array(config["box_min"]), np.array(config["box_max"])
-        self.origin = np.array(config["domain_min"])
-        self.scale = 2 / (config["domain_max"] - self.origin)
-        self.triangle = np.array(config["triangle"])
-        tangent = np.roll(self.triangle, -1, axis=0) - self.triangle
-        self.normal = tangent[:, ::-1] * [-1, 1]
-        self.normal /= np.linalg.norm(self.normal, axis=1)[:, None]
-        self.offset = (self.normal * self.triangle).sum(1)
-        self.models = []
-        for name, digest in zip(config["models"], config["model_digests"]):
-            h = 14695981039346656037
-            for byte in Path(name).read_bytes():
-                h = ((h ^ byte) * 1099511628211) & 0xffffffffffffffff
-            if f"{h:016x}" != digest:
-                raise ValueError(f"Model checksum differs from staged run: {name}")
-            self.models.append(torch.jit.freeze(torch.jit.load(name, map_location="cpu").eval()))
-        torch.set_num_threads(1)
-        self.pool = ThreadPoolExecutor(workers)
-        self.values(self.lo[None])  # initialize TorchScript before concurrent inference
-
-    @torch.inference_mode()
-    def values(self, p):
-        x = torch.from_numpy(((p-self.origin)*self.scale-1)[:, ::-1].copy())
-        y = np.column_stack([model(x).numpy().reshape(-1) for model in self.models])
-        if y.shape != (len(p),2) or not np.isfinite(y).all():
-            raise ValueError("Expected two finite CoordNet outputs per domain point")
-        return y @ self.normal.T - self.offset
-
-    def batch(self, p):
-        return np.concatenate(list(self.pool.map(self.values, np.array_split(p, max(1, (len(p)+1023)//1024)))))
 
 
 def sample(query, dims, path):
@@ -117,13 +80,17 @@ def close_excursions(p, f, labels, query, step):
                 val = query.values(target[None])[0,side]
                 if abs(val) < 1e-12:
                     break
-                grad = (query.values(target+delta)[:,side]-query.values(target-delta)[:,side])/(2*step*1e-4)
+                upper = np.minimum(target+delta, query.hi)
+                lower = np.maximum(target-delta, query.lo)
+                grad = (query.values(upper)[:,side]-query.values(lower)[:,side])/(upper-lower).sum(1)
                 if grad@grad < 1e-18:
                     break
                 target[free] -= grad*val/(grad@grad)
+                if np.any(target < query.lo) or np.any(target > query.hi):
+                    break
             if (np.linalg.norm(target-p[tip]) > .02*step or
-                    np.abs(query.values(target[None])[0,side]) > 1e-9 or
-                    np.any(target < query.lo) or np.any(target > query.hi)):
+                    np.any(target < query.lo) or np.any(target > query.hi) or
+                    np.abs(query.values(target[None])[0,side]) > 1e-9):
                 continue
         else:
             continue
@@ -145,6 +112,8 @@ def close_excursions(p, f, labels, query, step):
 
 
 def fitted_sides(query, fields):
+    from skimage.measure import marching_cubes
+
     points, faces, labels = [], [], []
     offset = 0
     for side, field in enumerate(fields):
@@ -200,8 +169,10 @@ def fitted_sides(query, fields):
                 active = free[take,d]
                 if active.any():
                     delta = np.eye(3)[d]*spacing[d]*1e-4
-                    grad[active,d] = (query.batch(x[active]+delta)[:,side]-
-                                      query.batch(x[active]-delta)[:,side])/(2*delta[d])
+                    upper = np.minimum(x[active]+delta, query.hi)
+                    lower = np.maximum(x[active]-delta, query.lo)
+                    grad[active,d] = (query.batch(upper)[:,side]-
+                                      query.batch(lower)[:,side])/(upper[:,d]-lower[:,d])
             norm = np.einsum("ij,ij->i",grad,grad)
             if np.any(norm < 1e-20):
                 raise ValueError("Singular local surface fit")
@@ -234,7 +205,7 @@ def fitted_sides(query, fields):
         i = np.argmax(np.linalg.norm(normals, axis=1))
         center = tri[i].mean(0)
         delta = normals[i]/np.linalg.norm(normals[i])*1e-6
-        signs = query.values(np.stack([center+delta, center-delta]))[:,side]
+        signs = query.values(np.clip([center+delta, center-delta], query.lo, query.hi))[:,side]
         if signs[0] > signs[1]:
             g = g[:,::-1]
         faces.append(g+offset)
@@ -243,6 +214,8 @@ def fitted_sides(query, fields):
         offset += len(q)
         print("Fitted range edge",side+1,"components",len(keep),"vertices",len(q),
               "max residual",np.abs(values[used,side]).max(),flush=True)
+    if not points:
+        return np.empty((0,3)), np.empty((0,3),int), np.empty(0,np.int8)
     return np.vstack(points), np.vstack(faces), np.concatenate(labels)
 
 
@@ -364,7 +337,9 @@ def repair_matching_components(query, run, repair_bin, q, g, qside, mesh, step, 
 
 def prefer_saved_components(query, run, fine, repair_bin, q, g, qside):
     config, donor = run_parameters(run), run_parameters(fine)
-    if any(config[k]!=donor[k] for k in ("model_digests","triangle","box_min","box_max","domain_min","domain_max")):
+    keys = ("model", "variables", "blocks", "model_digests", "triangle",
+            "box_min", "box_max", "domain_min", "domain_max")
+    if any(config.get(k) != donor.get(k) for k in keys):
         raise ValueError("Saved finer run has different models, range query or box")
     p,f,l,corners = read_ply(fine/"volume_boundary.ply")
     if any(corners):
@@ -380,7 +355,7 @@ def recover(query, run, field, output, fine=None, repair_bin=None, repair_native
         raise ValueError("Expected three signed range-edge sample grids")
     dims = np.array(field.shape[:0:-1])
     probe = np.random.default_rng(77411).integers(0,dims,(256,3))
-    xyz = query.lo+(query.hi-query.lo)*probe/(dims-1)
+    xyz = np.where(probe == dims-1, query.hi, query.lo+(query.hi-query.lo)*probe/(dims-1))
     if not np.allclose(field[(slice(None),*probe[:,::-1].T)].T,query.values(xyz),rtol=1e-12,atol=1e-12):
         raise ValueError("Grid samples disagree with the staged field and query")
     p, f, label, corners = read_ply(run / "volume_boundary.ply")
@@ -503,14 +478,14 @@ if __name__ == "__main__":
     if args.output and args.output.resolve() in {path.resolve() for path in inputs}:
         parser.error("The repaired mesh needs a separate output path")
     config = run_parameters(args.run)
-    query = Query(config, args.workers)
-    if args.sample:
-        if args.grid.exists() or min(args.sample) < 2:
-            parser.error("Sampling needs a new grid path and at least two nodes per axis")
-        with TemporaryDirectory(dir=args.grid.parent) as temp:
-            staging = Path(temp)/"grid.npy"
-            sample(query, args.sample, staging)
-            staging.replace(args.grid)
-    if args.output:
-        recover(query, args.run, np.load(args.grid, mmap_mode="r"), args.output,
-                args.fine_run, args.repair_bin, args.repair_native_rims)
+    with Query(config, args.workers) as query:
+        if args.sample:
+            if args.grid.exists() or min(args.sample) < 2:
+                parser.error("Sampling needs a new grid path and at least two nodes per axis")
+            with TemporaryDirectory(dir=args.grid.parent) as temp:
+                staging = Path(temp)/"grid.npy"
+                sample(query, args.sample, staging)
+                staging.replace(args.grid)
+        if args.output:
+            recover(query, args.run, np.load(args.grid, mmap_mode="r"), args.output,
+                    args.fine_run, args.repair_bin, args.repair_native_rims)

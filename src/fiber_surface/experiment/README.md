@@ -121,9 +121,10 @@ The manuscript's [combined measurement table](../../../paper/data/model-results.
 also includes the later Isabel step-size and repair studies. The
 [model-results figure](../../../paper/figure/model-results.pdf) shows the repaired
 Isabel surface, a local shell before and after repair, and a common time slice
-of the saved upward-wake and TTK surfaces. To regenerate both from the saved
-experiments under `build/`, run from the repository root with NumPy, SciPy,
-Matplotlib and VTK available:
+of the saved upward-wake and TTK surfaces. First generate the
+[local TTK pocket reference](#local-ttk-reference-for-the-isabel-pocket).
+Then regenerate the table and combined figure from the saved experiments
+under `build/` using NumPy, SciPy, Matplotlib and VTK:
 
 ```bash
 python3 src/fiber_surface/experiment/export_model_results_table.py
@@ -291,8 +292,8 @@ The `--max-edge-factor 2` control left eight open edges and two pinched
 vertices. With the default factor of four, the longest proposed edge was
 1.6434 grid units (3.29 times the nominal step). The 85-degree normal
 limit and 0.5-grid-unit tolerance stayed in effect. Subdividing the replacement
-faces improved the small shell near `(325,353,43)` from 45.8% to 94.7% of
-the volume measured on a fitted-field reference with grid spacing 1/32.
+faces improved the small shell near `(325,353,43)` from 45.9% to 94.8% of
+the volume enclosed by TTK on dense local MFA samples.
 The whole-domain membership IoU on the original grid was unchanged by that
 subdivision. Set `--fit-levels 0` for the connectivity-only control.
 
@@ -536,47 +537,35 @@ for sampling and extraction (default 3). To reuse an existing sample pair,
 run `python ttk_hurricane_isabel.py SAMPLES_DIR MFA_RUN_DIR [MFA_RUN_DIR ...]`
 from this folder with that Python environment active.
 
-### Shared-grid surface recovery
+### Local TTK reference for the Isabel pocket
 
-`fiber_grid_recovery` reads a triangle and model from an existing `stages/`
-directory. It evaluates the fitted fields on a lattice, splits each spatial
-cell into six tetrahedra, and clips their affine range maps against the three
-query sides. Neighboring tetrahedra reuse the same crossing on each grid edge.
-Adjacent range sides reuse the same corner-fiber vertex on each grid face.
-The result contains the side triangles, with patch labels 1 (AB), 2 (BC), and
-3 (CA). A cropped domain may have open edges on the crop faces.
-
-From the repository root, with the Spack environment active, the following
-commands reproduce the half-grid reconstruction and the B-loop refinement.
-`STAGES` identifies the candidate-2 run and `OUT` an existing output directory.
+From the repository root, sample the two MFA fields on the pocket box and run
+the same TTK fiber-surface filter used for the full-domain comparison. The
+local spacing is approximately one sixteenth of the whole-domain TTK spacing
+in each direction. The sampler's `--ratio 32` gives exactly 97 × 97 × 33 nodes
+over this box. Use a Python with TTK, VTK, SciPy, NumPy and Matplotlib.
 
 ```bash
-cmake --build build -j 3 --target fiber_grid_recovery
-bin=build/src/fiber_surface/fiber_grid_recovery
-"$bin" grid "$STAGES" 0.5 "$OUT/grid_half"
-"$bin" grid "$STAGES" 0.5 "$OUT/grid_refined" --refine 397.5,156.5,41.5 404.5,166.5,42.5 0.0625
-"$bin" recover-grid "$STAGES" 0.5 "$OUT/model_refined" --refine 397.5,156.5,41.5 404.5,166.5,42.5 0.0625
+source ./load-env.sh
+cmake --build build --target sample_local_field -j 3
+out=build/isabel-pocket-ttk
+mkdir -p "$out"
+for field in Pf30 TCf30; do
+    build/src/critical_point_tracking/local_reference/sample_local_field \
+        --backend mfa --dataset hurricane_isabel_3d --threads 3 --ratio 32 \
+        --region 323.5 326.5 351.5 354.5 42.25 43.25 \
+        --input "build/src/hurricane_isabel_3d/${field}_3d.mfa" --output "$out/$field"
+done
+study=build/isabel_two_methods
+"${TTK_PYTHON:-python3}" src/fiber_surface/experiment/plot_isabel_shell_section.py \
+    "$out" "$study/mesh_only/final.ply" "$study/half_fitted/final.ply" paper
 ```
 
-Refinement subdivides coordinate intervals on each axis. Those coordinate
-planes extend across the domain, so neighboring cells agree on every face.
-The grid spacing controls field sampling independently of the marcher's
-`--step` and triangle budget. A query that passes exactly through a grid
-vertex or has a corner exactly on a grid edge can require special handling.
-The experimental extractor reports those coincidences.
-
-`grid` retains the affine crossing positions. `carrier-grid` fits side points
-on their grid edges and corner points in their grid faces. `recover-grid`
-also tries a free corner solve when the fitted fiber misses that grid face.
-It restores linear positions around inverted, degenerate or intersecting
-triangles and rechecks the mesh. `fit-grid` is a comparison that fits both
-range coordinates independently at each vertex.
-
-The binary PLY contains double coordinates and a per-face patch label. The
-JSON reports topology, intersections, seam residuals against the continuous
-field, and field-projection distances from 20,000 area-weighted side samples
-in grid units. The reconstruction exports a surface. The production volume
-validator has its own orientation, corner and coverage tests.
+TTK runs in crop-local spatial coordinates with point merging at `1e-6`.
+The script restores the spatial origin, orients the reference triangles, and
+checks that each pocket is a single closed surface before measuring volume.
+It saves `pocket-ttk.vtp` beside the field samples, the section coordinates
+and volume measurements in `paper/data/`, and the two-panel PDF in `paper/figure/`.
 
 ### Repairing Gray–Scott boundary contacts with one march
 
@@ -663,6 +652,46 @@ six face contacts before substituting a component. It uses
 on the shared box edge. Both the Python environment and the Spack runtime
 must be active for this option.
 
+### Applying the same cap workflow to MFA
+
+The repair, rim refinement and six-face coverage commands above also accept a
+staged MFA triangle run. Set `RUN` to the directory containing `stages/run.conf`
+and `volume_boundary.ply`. Use the recovery grid dimensions, rim tolerance and
+audit spacing appropriate to the MFA's physical box. For example, an Isabel
+run uses grid coordinates for distances and square grid units for face areas.
+The `401 401 201` grid and tolerances above are specific to Gray–Scott.
+
+On a fresh compute allocation, source `./load-env.sh` and build
+`fiber_grid_recovery` and `fiber_repair_boundary`. The Python tools keep the
+native MFA evaluator loaded using the checkpoint's model digests, variables,
+blocks and extraction box. Point coordinates go directly to the splines in
+physical axis order. MFA requires NumPy, SciPy and scikit-image for the repair.
+The existing script names and flags apply to both models.
+
+For disjoint range sides, start with `repair_coordnet_caps.py --repair-native-rims`
+as in the one-march example. For a mesh with shared corner fibers, use the
+seam-preserving side repair described for Isabel. Once the only exposed side
+edges lie on box faces, start at the rim pass. For either model the rim pass
+accepts a labeled boundary with old caps, writes the sides alone, and keeps
+the corner-fiber counts. Set `MESH` to that boundary and choose `RIM_TOL`
+and `FACE_SPACING` in physical units.
+
+```bash
+"$PYTHON" "$scripts/refine_coordnet_sides.py" "$RUN" "$MESH" "$OUT/rims.ply" \
+  --rim-tolerance "$RIM_TOL" --workers "$workers"
+"$bin" cap-sides "$RUN/stages" "$OUT/rims.ply" "$OUT/boundary"
+"$bin" audit "$RUN/stages" "$OUT/boundary.ply" "$OUT/audit" --all-face-samples
+"$PYTHON" "$scripts/audit_coordnet_caps.py" "$RUN" "$OUT/boundary.ply" \
+  "$OUT/coverage.json" --spacing "$FACE_SPACING" --workers "$workers"
+```
+
+To reproduce the MFA/INR comparison, build `fiber_volume_mfa_tests` and
+`fiber_find_seeds` along with the two repair targets above. Generate the
+curved-prism MFA fixture with `ctest --test-dir build -R '^fiber_volume_mfa_adapter$'`.
+Then run `"$PYTHON" "$scripts/test_mfa_cap_parity.py"` with PyTorch available.
+The test caps the same cropped quadratic field from a damaged sheet using both
+representations and checks the six face areas against the analytic values.
+
 ### Repairing side geometry on the capped Gray–Scott mesh
 
 `refine_coordnet_sides.py` checks the three vertices, three edge midpoints and
@@ -715,18 +744,7 @@ vertex counts on the assembled surface.
 | Native march and bounded-gap repair | 1 | 85° | 177,408 | 174 | 133.15 | 19 | 18 |
 | Native march | 0.8 | 85° | 269,913 | 137 | 94.25 | 8 | 18 |
 | Native march and bounded-gap repair | 0.8 | 85° | 269,921 | 113 | 75.88 | 8 | 18 |
-| Shared grid with guarded fits, 0.5 spacing and 1/16 through B | | | 4,596,808 | 0 | 0 | 0 | 0 |
 
-The recovered surface had 36 edge-connected shells. All 20,000 sampled
-points projected onto the continuous fitted sides, with a 95th-percentile
-displacement of 0.00468 grid units. Of 41,064 seam vertices, 2,059 exceeded
-the production corner residual tolerance of `1e-9`. The output is a surface
-mesh with measured field error. It has no validated tetrahedral fill.
-
-The small B loop distinguishes field accuracy from mesh closure. The uniform
-0.5 grid split it into two loops. Refinement followed by guarded vertex fits
-recovered one loop, with a 95th-percentile distance of 0.00019 grid units
-from the independent 1/64-spacing TTK loop to the assembled seam.
 At `h=1`, the native tracer represented this loop with 175 chords (median
 length 0.125), and both sides attached to every chord. At `h=0.8`, it closed
 the loop with 27 chords (median length 0.799). Both sides attached to 26 and

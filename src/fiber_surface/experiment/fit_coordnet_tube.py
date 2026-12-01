@@ -1,4 +1,4 @@
-"""Fit time slices of a thin, locally star-shaped CoordNet level-set component."""
+"""Fit time slices of a thin, locally star-shaped level-set component."""
 
 import numpy as np
 from scipy.optimize import brentq
@@ -35,10 +35,12 @@ class Tube:
             val,j=self.field.derivatives(x)
             grad=j[:,self.side,:2]*self.sign
             h=[]
-            for delta in np.eye(3)[:2]*1e-6:
-                plus=self.field.derivatives(x+delta)[1][:,self.side,:2]
-                minus=self.field.derivatives(x-delta)[1][:,self.side,:2]
-                h.append(self.sign*(plus-minus)/2e-6)
+            for d,delta in enumerate(np.eye(3)[:2]*1e-6):
+                upper=np.minimum(x+delta,self.field.hi)
+                lower=np.maximum(x-delta,self.field.lo)
+                plus=self.field.derivatives(upper)[1][:,self.side,:2]
+                minus=self.field.derivatives(lower)[1][:,self.side,:2]
+                h.append(self.sign*(plus-minus)/(upper[:,d]-lower[:,d])[:,None])
             h=np.stack(h,axis=-1)
             eig,vec=np.linalg.eigh(h)
             eig=np.maximum(eig,1.)

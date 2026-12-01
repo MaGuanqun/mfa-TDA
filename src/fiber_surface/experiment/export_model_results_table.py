@@ -40,6 +40,7 @@ def main():
     base = EXPERIMENT / "model_metrics.csv"
     with base.open(newline="") as stream:
         head, *records = csv.reader(stream)
+    records = [row for row in records if row[0] != "Fitted INR vs piecewise-linear INR"]
     cases = head[4:]
     table = {tuple(row[:4]): dict(zip(cases, row[4:])) for row in records}
     if len(table) != len(records):
@@ -82,6 +83,9 @@ def main():
 
     normal_study = BUILD/"isabel_normal_step/comparison.csv"
     for r in rows(normal_study):
+        if r["method"] not in {"marcher", "marcher plus bounded repair", "previous native repair",
+                               "late_55_guard", "late_85_guard", "late_85_cavity"}:
+            continue
         angle = (", " + r["normal_limit_deg"] + " deg") if r["normal_limit_deg"] else ""
         name = f"Isabel outer ring, {r['domain']}, {r['method']}, spacing {r['step']}{angle}"
         if (r["domain"],r["method"],r["step"],r["normal_limit_deg"]) == ("whole","marcher","1","55"):
@@ -96,17 +100,22 @@ def main():
     for r in rows(half/"comparison.csv"):
         add_report(same_run.get(r["stage"],"Isabel outer ring, "+r["stage"]), r,
                    "Isabel local re-extraction", half/"comparison.csv", ("stage",))
-    for r in rows(half/"local_reference.csv"):
-        name = f"Isabel local reference, x={r['site']}, spacing {r['spacing']}"
-        add_report(name, r, "Isabel local reference", half/"local_reference.csv", ("site","spacing"))
-
     two = BUILD/"isabel_two_methods"
     names = dict(h05_raw="Uniform h=0.5", h025_raw="Uniform h=0.25",
                  h05_final="h=0.5, reconnect only (4h)", h05_fitted="h=0.5, reconnect and fit (4h)",
                  h05_local_h0125="h=0.5, two sites re-extracted at h=0.125")
     for r in rows(two/"comparison.csv"):
         case = "Isabel outer ring, "+names[r["method"]]
-        add_report(case,r,"Isabel final comparison",two/"comparison.csv", ("method",))
+        # Those archived seam distances and denominators used the retired grid extractor.
+        fields = {k: v for k, v in r.items() if "reference" not in k}
+        add_report(case, fields, "Isabel final comparison", two/"comparison.csv", ("method",))
+    pocket_path = ROOT/"paper/data/isabel-pocket-volumes.json"
+    pocket = load(pocket_path)
+    for method, stage in (("h05_final", "before"), ("h05_fitted", "after")):
+        case = "Isabel outer ring, " + names[method]
+        add_report(case, {"325 TTK reference volume": pocket["volumes"]["ttk"],
+                          "325 shell fraction of TTK volume": pocket["volume_fractions"][stage]},
+                   "Isabel pocket TTK comparison", pocket_path)
     for name, path in [(names["h025_raw"],two/"quarter/audit.json"),
                        (names["h05_fitted"],two/"half_fitted/final_audit.json"),
                        ("h=0.5, reconnect and fit (2h)",two/"half_strict/final_audit.json")]:
@@ -143,7 +152,6 @@ def main():
     add(case,("Provenance","Surface mesh","Repaired surface vs TTK","repository-relative path"),str(path.relative_to(ROOT)))
 
     wake = BUILD/"fiber-volume-results/vortex_street_up"
-    domain = load(wake/"ttk/membership.json")["regions"]["domain"]
     reference_area = float(rows(wake/"step_comparison.csv")[0]["ttk_physical_side_area"])
     for grid, h in [("grid005",0.05),("grid0025",0.025)]:
         case = f"Upward wake, TTK spacing {h}"
@@ -156,9 +164,6 @@ def main():
         area = sum(sizes(side).sum() for side in vtk_sides(path.with_name("sides.vtp")))
         add(case,("TTK side extraction","Side area","","model domain units"),area)
         add(case,("TTK side extraction","Side area / finer TTK area","","ratio"),area/reference_area)
-        # This membership test evaluates the PL interpolant, independently of the exported triangles.
-        for k,v in domain["pl_"+grid].items():
-            add(case,("Field membership",k,"INR vs piecewise-linear field","100,000 uniform samples"),v)
     path = BUILD/"full-domain-experiments/wake-samples.json"
     for r in load(path)["results"]:
         for which in ("up","down"):

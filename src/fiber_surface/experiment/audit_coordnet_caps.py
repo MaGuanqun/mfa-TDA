@@ -1,4 +1,4 @@
-"""Compare triangulated box caps to direct CoordNet membership at face cell centers."""
+"""Compare triangulated box caps to direct staged-field membership at face cell centers."""
 import argparse
 import json
 from pathlib import Path
@@ -6,7 +6,9 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial import cKDTree
 
-from repair_coordnet_caps import Query, read_ply, rim, run_parameters
+from cap_field import Query, run_parameters
+from join_isabel_refinements import read_ply
+from repair_coordnet_caps import rim
 
 
 def cover(triangles, axes):
@@ -46,7 +48,11 @@ def distances(points, segments):
 
 def audit(run, mesh, spacing, workers):
     config = run_parameters(run)
-    query = Query(config,workers)
+    with Query(config,workers) as query:
+        return compare_faces(query, config["step"], mesh, spacing)
+
+
+def compare_faces(query, step, mesh, spacing):
     p,f,labels,_ = read_ply(mesh)
     edges = rim(f[labels<=3],len(p))
     result = {}
@@ -84,7 +90,7 @@ def audit(run, mesh, spacing, workers):
                             excess_area_estimate=float(excess*cell_area), missing_area_estimate=float(missed*cell_area),
                             mismatches_without_rim=missing_rim,
                             max_mismatch_distance_to_rim=None if error is None else float(error.max(initial=0)),
-                            mismatches_beyond_h=None if error is None else int((error>config["step"]).sum()))
+                            mismatches_beyond_h=None if error is None else int((error>step).sum()))
         print(name, result[name], flush=True)
     return result
 

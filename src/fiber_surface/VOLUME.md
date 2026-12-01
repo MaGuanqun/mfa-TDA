@@ -124,6 +124,10 @@ fibers, and applies the same cap construction, validation and fill as the
 direct extractor. The assembly report's first timing starts at cap assembly.
 Individual stage reports contain the earlier tracing and marching times.
 
+For a saved MFA or CoordNet boundary with incomplete box contacts, the staged
+cap workflow repairs the side rims, rebuilds the caps, and measures coverage
+on all six box faces. [MFA and INR cap workflow](experiment/README.md#applying-the-same-cap-workflow-to-mfa).
+
 ## CoordNet example
 
 The script loads the two float64 TorchScript checkpoints in
