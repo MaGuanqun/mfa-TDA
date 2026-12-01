@@ -1,0 +1,11 @@
+diff --git a/src/fiber_surface/stitch_surface.cpp b/src/fiber_surface/stitch_surface.cpp
+--- a/src/fiber_surface/stitch_surface.cpp
++++ b/src/fiber_surface/stitch_surface.cpp
+@@ -91,6 +91,6 @@
+ void Extractor::snap_box_slivers() {
+     auto& mesh=result_.mesh;
+-    const double repair_distance=0.01*options_.step;
++    const double repair_distance=options_.step;
+     std::map<int,std::vector<int>> neighbors;
+     for (const auto& [edge,face]:mesh.boundary) {
+         neighbors[edge.first].push_back(edge.second);

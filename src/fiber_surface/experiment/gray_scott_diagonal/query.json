@@ -1,0 +1,72 @@
+{
+  "training": {
+    "source": "https://huggingface.co/datasets/polymathic-ai/gray_scott_reaction_diffusion/resolve/main/data/test/gray_scott_reaction_diffusion_bubbles_F_0.098_k_0.057.hdf5",
+    "source_sha256": "db6bac94402d5c7a46e8c335d80e77c1f293fabda0d6521ba1dfbbe0c65c2ba1",
+    "split": "test",
+    "trajectory": 1,
+    "frame_start": 2,
+    "frame_stop_exclusive": 66,
+    "F": 0.098,
+    "k": 0.057,
+    "binary_order": [
+      "time",
+      "y",
+      "x"
+    ],
+    "dimensions_xyz": [
+      128,
+      128,
+      64
+    ],
+    "origin": [
+      -1.0,
+      -1.0,
+      20.0
+    ],
+    "upper": [
+      1.0,
+      1.0,
+      650.0
+    ],
+    "fields": {
+      "A": {
+        "file": "gray_scott_bubbles_first64_A.bin",
+        "minimum": 0.23052270710468292,
+        "maximum": 1.0009242296218872
+      },
+      "B": {
+        "file": "gray_scott_bubbles_first64_B.bin",
+        "minimum": -0.0015073869144544005,
+        "maximum": 0.6084669828414917
+      }
+    }
+  },
+  "model_output_triangle": [
+    [
+      -0.767712575118077,
+      0.15253166146995434
+    ],
+    [
+      -0.11870035825964775,
+      -0.5688101224086802
+    ],
+    [
+      -0.767712575118077,
+      0.8410851824450147
+    ]
+  ],
+  "concentration_triangle": [
+    [
+      0.32,
+      0.35
+    ],
+    [
+      0.57,
+      0.13
+    ],
+    [
+      0.32,
+      0.56
+    ]
+  ]
+}

@@ -1,0 +1,21 @@
+FIBER_SURFACE_CONFIG 3
+model "coordnet"
+example ""
+first "@MODEL_A@" "006bc09529f10b02"
+second "@MODEL_B@" "8416979fa578cfc5"
+variables 0 0
+blocks -1 -1
+box_min -1 -1  0
+box_max 1 1 1
+domain_min -1 -1  0
+domain_max 1 1 1
+polyline 4
+ -0.767712575118077 0.15253166146995434
+-0.11870035825964775 -0.56881012240868023
+ -0.767712575118077 0.84108518244501473
+ -0.767712575118077 0.15253166146995434
+max_seed_starts 1632160
+fiber_seed_radius 0.01
+solver_tolerances 1.0000000000000001e-09 1e-10
+options 0.01 0.00125 0.01 0.01 0.0001 1e-10 0.10000000000000001 85 40 40 100000 500000
+END
