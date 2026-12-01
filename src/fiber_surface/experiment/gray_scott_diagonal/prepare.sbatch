@@ -29,6 +29,13 @@ for field in ("A", "B"):
 PY
 bin="$PWD/build/src/fiber_surface"
 if [[ ! -x "$bin/fiber_grid_recovery" || ! -x "$bin/fiber_repair_boundary" ]]; then
-    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-flto=auto" -Dmfa_thread=tbb
-    cmake --build build -j 3 --target fiber_grid_recovery fiber_repair_boundary
+    # Two fresh replays may encounter the same missing targets.
+    mkdir -p build
+    (
+        flock 9
+        if [[ ! -x "$bin/fiber_grid_recovery" || ! -x "$bin/fiber_repair_boundary" ]]; then
+            source "$pkg/build-native.bash"
+            build_gray_scott_tools "$PWD/build"
+        fi
+    ) 9>build/.gray-scott-native-build.lock
 fi
