@@ -33,6 +33,8 @@ The job scripts target the cluster's `general-cpu` partition. They request Intel
 | `environment.json` | Git revision, Python packages, node and executable hashes |
 | `verification.json` | Comparison against the recorded run, including any differences |
 
+In ParaView, open `fiber_surface.vtk` and select the cell array `EdgeIds` under **Color By**. Values 0, 1 and 2 correspond to AB, BC and CA. Value 3 groups all six box caps. This run has no AB triangles. Use `Patch` for the original side labels (1–3) and individual box-face labels (4–9).
+
 A successful replay ends with `"matches_reference": true`. The verifier checks SHA-256 equality of the diagonal-filled checkpoint and all three final mesh files. It compares every recorded count exactly and floating-point metrics with relative tolerance 1e-9 and absolute tolerance 1e-14. The reference has 434,508 surface triangles, zero open edges and self-intersections, 671,766 positive tetrahedra, and fitted/source IoUs of 0.9933678731 and 0.9364312971. Four diagonal faces exceed 85°, with a maximum of 100.4388°. The input checksums, reference metrics and raw-data provenance are in [input-sha256.txt](input-sha256.txt), [reference.json](reference.json) and [query.json](query.json).
 
 ## Origin of the open checkpoint

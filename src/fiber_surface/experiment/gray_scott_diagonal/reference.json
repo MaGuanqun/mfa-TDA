@@ -45,8 +45,8 @@
       "sha256": "466dc3510c89fa570355a479de781804a444ce434e30e8ae1be27ab8ad17dee7"
     },
     "fiber_surface.vtk": {
-      "bytes": 12603377,
-      "sha256": "b0aa8a457b76b59e2f9434612b5834440d1a256f907ec6d146060160bd417a15"
+      "bytes": 13037935,
+      "sha256": "cead85cdc2370d698f469c42347751f813cd79ef3218870b7b06e996a431890f"
     },
     "fiber_volume.vtk": {
       "bytes": 24027146,
