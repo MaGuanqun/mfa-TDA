@@ -7,8 +7,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from cap_field import Query, run_parameters
-from join_isabel_refinements import read_ply
-from repair_coordnet_caps import rim
+from join_isabel_refinements import read_ply, rim
 
 
 def cover(triangles, axes):

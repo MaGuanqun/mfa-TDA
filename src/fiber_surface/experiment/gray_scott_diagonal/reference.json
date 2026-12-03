@@ -41,24 +41,45 @@
   ],
   "files": {
     "boundary.ply": {
-      "bytes": 11299947,
-      "sha256": "466dc3510c89fa570355a479de781804a444ce434e30e8ae1be27ab8ad17dee7"
+      "bytes": 11331199,
+      "sha256": "bbf64ace1118d12abbe70197702b6b1fd0cbc842ceb252afe80fa2f43f6b5759"
     },
     "fiber_surface.vtk": {
-      "bytes": 13037935,
-      "sha256": "cead85cdc2370d698f469c42347751f813cd79ef3218870b7b06e996a431890f"
+      "bytes": 13073995,
+      "sha256": "c5717cf59334b9f4618d5ef6fcd605e267c6578a174a3a00633f9b93dbb67d01"
     },
     "fiber_volume.vtk": {
-      "bytes": 37462532,
-      "sha256": "8daf7a0b1d883791341ba95cd427533d65ae17609f3c7b8813d1e37c85139b30"
+      "bytes": 37665380,
+      "sha256": "da48aa5d8a00989288cc4e2c2cafdb409d802aa441d38911257ad95df23df2e0"
     }
   },
   "repair": {
     "input_side_triangles": 377317,
     "retained_at_contact_repair": 375189,
     "removed_at_contact_repair": 2128,
-    "field_fitted_side_faces_at_contact_repair": 5564,
-    "field_fitted_components": 3,
+    "native_contact_crops": [
+      {
+        "crop": "xmin",
+        "side": 1,
+        "step": 0.005,
+        "removed": 2128,
+        "marched": 5724
+      },
+      {
+        "crop": "xmax",
+        "side": 1,
+        "step": 0.00125,
+        "removed": 0,
+        "marched": 147
+      },
+      {
+        "crop": "ymin-tmin",
+        "side": 2,
+        "step": 0.0016,
+        "removed": 0,
+        "marched": 467
+      }
+    ],
     "rim_chord_tolerance": 1e-05,
     "exact_original_diagonal_faces_in_final_mesh": [
       375185,
@@ -66,24 +87,24 @@
       375187,
       375188
     ],
-    "angle_waiver_degrees": 85
+    "interior_fill_normal_limit_degrees": null
   },
   "surface": {
-    "vertices": 217358,
-    "triangles": 434508,
+    "vertices": 217959,
+    "triangles": 435710,
     "patch_counts": {
       "AB": 0,
-      "BC": 346470,
-      "CA": 53139,
-      "xmin": 2003,
-      "xmax": 2126,
-      "ymin": 760,
+      "BC": 346728,
+      "CA": 53529,
+      "xmin": 2400,
+      "xmax": 2147,
+      "ymin": 804,
       "ymax": 1288,
-      "tmin": 19447,
+      "tmin": 19539,
       "tmax": 9275
     },
-    "side_triangles": 399609,
-    "cap_triangles": 34899,
+    "side_triangles": 400257,
+    "cap_triangles": 35453,
     "topology": {
       "boundary_edges": 0,
       "nonmanifold_edges": 0,
@@ -96,18 +117,18 @@
       "intersections": 0,
       "Euler": 104
     },
-    "area_of_side_patches": 14.6498057902346,
+    "area_of_side_patches": 14.6498023667152,
     "max_vertex_range_residual": 9.99901502447072e-11,
     "max_vertex_overshoot": 0,
     "sampled_projection_count": 20000,
     "failed_sampled_projections": 0,
-    "d95": 0.000490152687276,
-    "sample_max_projection": 0.00242634011099,
-    "normal_degrees_p95": 9.40968242693,
+    "d95": 0.000491744854818,
+    "sample_max_projection": 0.0026149685463,
+    "normal_degrees_p95": 9.38891484932,
     "all_face_sites": {
       "all_sides": {
-        "faces": 399609,
-        "sites": 2797263,
+        "faces": 400257,
+        "sites": 2801799,
         "failed_projections": 0,
         "max_successful_projection": 0.005600333240377334,
         "max_normal_angle": 100.4388158621963,
@@ -115,8 +136,8 @@
         "faces_above_90": 2
       },
       "sides_except_four_diagonals": {
-        "faces": 399605,
-        "sites": 2797235,
+        "faces": 400253,
+        "sites": 2801771,
         "failed_projections": 0,
         "max_successful_projection": 0.005600333240377334,
         "max_normal_angle": 84.99792972582159,
@@ -133,8 +154,8 @@
         "faces_above_90": 2
       },
       "caps": {
-        "faces": 34899,
-        "sites": 244293,
+        "faces": 35453,
+        "sites": 248171,
         "failed_projections": 0,
         "max_successful_projection": 0.005600333240377285
       },
@@ -163,12 +184,12 @@
     "farthest_disagreement_from_rim": 0.0014927992507914078,
     "by_face": {
       "xmin": {
-        "triangles": 2003,
+        "triangles": 2400,
         "samples": 320000,
         "selected": 34288,
         "false_positive": 2,
         "false_negative": 0,
-        "cap_area": 0.2142536870562829,
+        "cap_area": 0.21425394474822437,
         "field_area_estimate": 0.21430000000000002,
         "excess_area_estimate": 1.25e-05,
         "missing_area_estimate": 0.0,
@@ -177,12 +198,12 @@
         "mismatches_beyond_h": 0
       },
       "xmax": {
-        "triangles": 2126,
+        "triangles": 2147,
         "samples": 320000,
         "selected": 38685,
         "false_positive": 0,
         "false_negative": 0,
-        "cap_area": 0.24179051709170912,
+        "cap_area": 0.24179050573407218,
         "field_area_estimate": 0.24178125,
         "excess_area_estimate": 0.0,
         "missing_area_estimate": 0.0,
@@ -191,12 +212,12 @@
         "mismatches_beyond_h": 0
       },
       "ymin": {
-        "triangles": 760,
+        "triangles": 804,
         "samples": 320000,
         "selected": 8641,
         "false_positive": 0,
         "false_negative": 0,
-        "cap_area": 0.05404880303165852,
+        "cap_area": 0.05404883094809442,
         "field_area_estimate": 0.054006250000000006,
         "excess_area_estimate": 0.0,
         "missing_area_estimate": 0.0,
@@ -219,12 +240,12 @@
         "mismatches_beyond_h": 0
       },
       "tmin": {
-        "triangles": 19447,
+        "triangles": 19539,
         "samples": 640000,
         "selected": 11218,
         "false_positive": 12,
         "false_negative": 6,
-        "cap_area": 0.06975480156486834,
+        "cap_area": 0.06975484261436242,
         "field_area_estimate": 0.07011250000000001,
         "excess_area_estimate": 7.500000000000001e-05,
         "missing_area_estimate": 3.7500000000000003e-05,
@@ -249,16 +270,16 @@
     }
   },
   "volume": {
-    "tetrahedra": 671766,
-    "points": 217396,
+    "tetrahedra": 675692,
+    "points": 217996,
     "material_regions": 37,
     "preserved_cavities": 18,
-    "tetrahedral_volume": 0.3295715910244613,
-    "min_cell_volume": 5.449869713944406e-15,
+    "tetrahedral_volume": 0.3295712867357888,
+    "min_cell_volume": 1.7754095585699514e-15,
     "max_cell_volume": 9.366090183653387e-05,
-    "box_fraction": 0.08239289775611533,
+    "box_fraction": 0.0823928216839472,
     "all_exterior_triangles_unchanged": true,
-    "exterior_faces": 434508
+    "exterior_faces": 435710
   },
   "grid_membership": {
     "dimensions": [
@@ -269,16 +290,16 @@
     "points": 4000000,
     "primary_convention": "closed mesh including points on box caps",
     "versus_fitted_field": {
-      "both": 326523,
+      "both": 326518,
       "excess": 609,
-      "missed": 1571,
-      "iou": 0.9933678731255875
+      "missed": 1576,
+      "iou": 0.9933526618254168
     },
     "stencil_only_for_comparison": {
-      "both": 322178,
+      "both": 322173,
       "excess": 609,
-      "missed": 5916,
-      "iou": 0.9801492532772746
+      "missed": 5921,
+      "iou": 0.980134041977104
     },
     "original_simulation_grid": {
       "dimensions": [

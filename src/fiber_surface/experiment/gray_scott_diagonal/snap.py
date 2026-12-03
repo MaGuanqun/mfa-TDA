@@ -5,7 +5,7 @@ import subprocess
 import numpy as np
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
-from repair_coordnet_caps import rim
+from join_isabel_refinements import rim
 from workflow import cfg, out, run, read_ply, write_ply
 
 baseline = out / 'rim.ply'

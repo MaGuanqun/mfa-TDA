@@ -14,6 +14,7 @@ submit_stage() {
 prepare=$(submit_stage prepare)
 sample=$(submit_stage sample --dependency="afterok:${prepare%%;*}")
 fronts=$(submit_stage fronts --dependency="afterok:${prepare%%;*}")
-replay=$(submit_stage replay --dependency="afterok:${sample%%;*}:${fronts%%;*}")
-printf 'Input preparation %s\nField sampling %s\nFronts and diagonals %s\nVolume and metrics %s\n' \
-    "$prepare" "$sample" "$fronts" "$replay"
+contacts=$(submit_stage contacts --dependency="afterok:${prepare%%;*}" --output="$out/contacts-%A_%a.log")
+replay=$(submit_stage replay --dependency="afterok:${sample%%;*}:${fronts%%;*}:${contacts%%;*}")
+printf 'Input preparation %s\nField sampling %s\nFronts and diagonals %s\nNative contact crops %s\nVolume and metrics %s\n' \
+    "$prepare" "$sample" "$fronts" "$contacts" "$replay"

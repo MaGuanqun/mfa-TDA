@@ -569,9 +569,9 @@ and volume measurements in `paper/data/`, and the two-panel PDF in `paper/figure
 
 ### Reproducing the Gray–Scott diagonal closure at h=0.01
 
-The replay starts with the saved stitched mesh, reconstructs the half-step fronts and two CA loop fills, caps the domain, and validates the tetrahedral mesh and its metrics against the recorded run. Submit it from the repository root with `bash src/fiber_surface/experiment/gray_scott_diagonal/submit`. [Inputs, workflow and expected results](gray_scott_diagonal/README.md).
+The replay starts with the saved stitched mesh, reconstructs the half-step fronts and two CA loop fills, remarches three box contacts using the native MFA/INR extractor at smaller local steps, caps the domain, and validates the tetrahedral mesh and its metrics against the recorded run. Submit it from the repository root with `bash src/fiber_surface/experiment/gray_scott_diagonal/submit`. [Inputs, workflow and expected results](gray_scott_diagonal/README.md).
 
-### Repairing Gray–Scott boundary contacts with one march
+### Historical Gray–Scott experiment with sampled-grid contact repair
 
 Start with the saved `h=0.01` Gray–Scott march. Its range sides have no shared
 corner fibers. With `--repair-native-rims`, the repair first exposes the side
@@ -656,7 +656,7 @@ six face contacts before substituting a component. It uses
 on the shared box edge. Both the Python environment and the Spack runtime
 must be active for this option.
 
-### Applying the same cap workflow to MFA
+### Sampled-grid cap comparison on MFA
 
 The repair, rim refinement and six-face coverage commands above also accept a
 staged MFA triangle run. Set `RUN` to the directory containing `stages/run.conf`

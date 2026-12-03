@@ -8,8 +8,7 @@ import numpy as np
 
 from cap_field import Query, run_parameters
 from fit_coordnet_tube import Tube
-from join_isabel_refinements import read_ply, write_ply
-from repair_coordnet_caps import component_ids
+from join_isabel_refinements import component_ids, read_ply, write_ply
 
 
 def settings(run):

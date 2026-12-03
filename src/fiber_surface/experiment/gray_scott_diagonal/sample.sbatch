@@ -15,6 +15,5 @@ pkg="$PWD/src/fiber_surface/experiment/gray_scott_diagonal"
 exp="${pkg%/*}"
 out=$(realpath "${1:?Pass a new replay directory}")
 py=${GS_PYTHON:-$HOME/enter/envs/siren/bin/python}
-"$py" "$exp/repair_coordnet_caps.py" "$out" "$out/recovery-grid.npy" --sample 401 401 201 --workers 8
 "$py" "$exp/sample_coordnet_grid.py" "$out" "$out/fine" --dims 200 200 100
-echo "Both fitted-field grids are ready in $out."
+echo "The membership evaluation grid is ready in $out."

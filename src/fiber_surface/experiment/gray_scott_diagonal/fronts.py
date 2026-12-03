@@ -2,8 +2,7 @@ from pathlib import Path
 import numpy as np
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
-from repair_coordnet_caps import rim
-from join_isabel_refinements import read_ply, write_ply
+from join_isabel_refinements import read_ply, rim, write_ply
 from refine_coordnet_sides import SideField, settings, samples
 
 from workflow import out as root, run, cfg

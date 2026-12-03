@@ -2,6 +2,8 @@
 import argparse
 from pathlib import Path
 import numpy as np
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 
@@ -40,6 +42,22 @@ def write_ply(path, xyz, faces, labels, corners):
                       'property uchar patch\nend_header\n').encode())
         xyz[used].astype('<f8').tofile(stream)
         cells.tofile(stream)
+
+
+def component_ids(p, faces):
+    left = faces.ravel()
+    right = np.roll(faces, -1, axis=1).ravel()
+    graph = coo_matrix((np.ones(len(left), np.int8), (left, right)), shape=(len(p), len(p)))
+    return connected_components(graph.tocsr(), directed=False)[1]
+
+
+def rim(faces, n):
+    edges = np.vstack([faces[:, [i,(i+1)%3]] for i in range(3)])
+    keys = edges.min(1).astype(np.int64)*n + edges.max(1)
+    _, first, counts = np.unique(keys, return_index=True, return_counts=True)
+    if np.any(counts > 2):
+        raise ValueError("Nonmanifold side mesh")
+    return edges[first[counts == 1]]
 
 
 def cut_loops(faces, labels, retained, donor=False, expected=(1, 2)):

@@ -5,13 +5,11 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 import numpy as np
-from scipy.sparse import coo_matrix
-from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 from scipy.optimize import brentq
 
 from cap_field import Query, run_parameters
-from join_isabel_refinements import read_ply, write_ply
+from join_isabel_refinements import component_ids, read_ply, rim, write_ply
 
 
 def sample(query, dims, path):
@@ -25,22 +23,6 @@ def sample(query, dims, path):
         if k % 20 == 0:
             print("Sampled plane", k+1, "of", shape[0], flush=True)
     field.flush()
-
-
-def component_ids(p, faces):
-    left = faces.ravel()
-    right = np.roll(faces, -1, axis=1).ravel()
-    graph = coo_matrix((np.ones(len(left), np.int8), (left, right)), shape=(len(p), len(p)))
-    return connected_components(graph.tocsr(), directed=False)[1]
-
-
-def rim(faces, n):
-    edges = np.vstack([faces[:, [i,(i+1)%3]] for i in range(3)])
-    keys = edges.min(1).astype(np.int64)*n + edges.max(1)
-    _, first, counts = np.unique(keys, return_index=True, return_counts=True)
-    if np.any(counts > 2):
-        raise ValueError("Nonmanifold side mesh")
-    return edges[first[counts == 1]]
 
 
 def planes(p, query):

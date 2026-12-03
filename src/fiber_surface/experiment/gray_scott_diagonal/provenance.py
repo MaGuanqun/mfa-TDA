@@ -13,7 +13,8 @@ repo = Path.cwd()
 out = Path(os.environ['GS_RUN'])
 pkg = Path(__file__).resolve().parent
 bin_dir = repo / 'build/src/fiber_surface'
-binary_paths = [bin_dir / name for name in ('fiber_grid_recovery', 'fiber_repair_boundary')]
+binary_paths = [bin_dir / name for name in ('fiber_grid_recovery', 'fiber_repair_boundary',
+              'fiber_find_seeds', 'fiber_trace_endpoint_fibers', 'fiber_march_surface', 'fiber_stitch_surface')]
 binary_paths.append(Path(shutil.which('tetgen')))
 sources = [p for p in sorted(pkg.iterdir()) if p.is_file() and p.name != 'inputs.tar.gz']
 
@@ -25,7 +26,7 @@ info = {
     'job': os.environ['SLURM_JOB_ID'],
     'node': platform.node(),
     'python': sys.version,
-    'packages': {name: version(name) for name in ('numpy', 'scipy', 'scikit-image', 'matplotlib', 'vtk', 'torch')},
+    'packages': {name: version(name) for name in ('numpy', 'scipy', 'matplotlib', 'vtk', 'torch')},
     'binaries_sha256': {str(path): digest(path) for path in binary_paths},
     'workflow_sha256': {path.name: digest(path) for path in sources},
 }

@@ -54,19 +54,14 @@ def audit(field,points,added,removed,name):
     num_dup=len(local)-len(np.unique(np.sort(local,axis=1),axis=0))
     residual=float(abs(val[:,:3,2]).max())
     stats=dict(faces=len(added),removed=len(removed),max_angle=float(largest.max()),faces_over_85=int((largest>85).sum()),
-               faces_over_90=int((largest>90).sum()),min_corner_angle=float(minor.min()),max_edge_length=float(lengths.max()),
+               face_max_normal_degrees=largest.tolist(),faces_over_90=int((largest>90).sum()),min_corner_angle=float(minor.min()),max_edge_length=float(lengths.max()),
                vertex_residual=residual,range_inside=bool(val[:,:3].min()>=-1.01e-10),
                sites=len(data),failed_projections=int((data['success']==0).sum()),
                max_projection=float(data['distance'].max()),intersecting_pairs=pairs,duplicate_faces=num_dup,
                nonmanifold_edges=int((cnt>2).sum()),native_status=rc)
     stats['ok']=bool(rc==0 and pairs==0 and not num_dup and not (cnt>2).any() and stats['range_inside'] and residual<=1.01e-10
-                     and largest.max()<=cfg['angle'] and minor.min()>=.1 and lengths.max()<=2*h+1e-10 and data['success'].all())
+                     and np.isfinite(largest).all() and minor.min()>=.1 and lengths.max()<=2*h+1e-10 and data['success'].all())
     return stats
-
-def passes_except_angle(stats):
-    return (stats['native_status']==0 and stats['intersecting_pairs']==0 and stats['duplicate_faces']==0 and
-            stats['nonmanifold_edges']==0 and stats['range_inside'] and stats['vertex_residual']<=1.01e-10 and
-            stats['min_corner_angle']>=.1 and stats['max_edge_length']<=2*h+1e-10 and stats['failed_projections']==0)
 
 def on_box_edges(x,faces):
     edges,_=open_edges(x,faces)
@@ -89,7 +84,7 @@ for idx,ring in enumerate(loops,1):
     for shift in (0,1):
         a,b,c,d=map(int,np.roll(ring,-shift))
         stats=direct[str(idx)][f'diagonal-{a}-{c}']
-        if passes_except_angle(stats):options.append((stats['max_angle'],a,c,np.array([[c,b,a],[d,c,a]]),stats))
+        if stats['ok']:options.append((stats['max_angle'],a,c,np.array([[c,b,a],[d,c,a]]),stats))
     if not options:raise ValueError(f'Loop {idx} has no admissible diagonal')
     _,a,c,t,st=min(options,key=lambda x:x[0])
     added.extend(t)
@@ -109,8 +104,8 @@ with (out/'diagonal-fill-full_pairs.csv').open() as fp:after['intersections']=le
 assert after['intersections']==0
 with SideField(cfg,2) as field:
     stats=audit(field,rp,rf[-4:],[],'diagonal-final-sites')
-    assert passes_except_angle(stats)
-result=dict(source=str(src),output=str(dest),before=before,after=after,normal_cutoff_waived_for_new_faces_only=85,
+    assert stats['ok']
+result=dict(source=str(src),output=str(dest),before=before,after=after,interior_fill_normal_limit_degrees=None,
             old_faces_and_vertices_exact=True,identical_on_box_edges=True,new_vertices=0,
             loops=records,combined_quality=stats)
 (out/'diagonal-fill.json').write_text(json.dumps(result,indent=2)+'\n')

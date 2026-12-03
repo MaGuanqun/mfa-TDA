@@ -12,5 +12,7 @@ with SideField(cfg, workers) as field:
     recheck_failures(points, faces, labels, passed, distance, 'contact-sites')
 assert passed.all()
 worst_angle = np.degrees(np.arccos(np.clip(cosines.min(axis=1), -1, 1)))
-assert set(np.flatnonzero(worst_angle > cfg['angle'])) == set(diagonals)
+ordinary_sides = (labels <= 3) & ~np.isin(np.arange(len(faces)), diagonals)
+assert np.isfinite(worst_angle).all()
+assert np.all(worst_angle[ordinary_sides] <= cfg['angle'])
 write_ply(out / 'contact-sides.ply', points, faces, labels, corners)

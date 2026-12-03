@@ -5,9 +5,8 @@ import numpy as np
 from scipy.spatial import Delaunay, QhullError, cKDTree
 from matplotlib.path import Path as Polygon
 from fronts import root,run,source,cfg,h,lo,hi,walls,wallmask,open_edges,fronts
-from repair_coordnet_caps import rim
+from join_isabel_refinements import read_ply, rim, write_ply
 from refine_coordnet_sides import SideField, samples
-from join_isabel_refinements import read_ply,write_ply
 
 class Refused(Exception):
     pass

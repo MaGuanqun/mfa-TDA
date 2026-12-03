@@ -24,9 +24,7 @@ bin="$PWD/build/src/fiber_surface"
 test -s "$out/fine/grid.json"
 echo "Slurm $SLURM_JOB_ID on $SLURMD_NODENAME"
 "$py" "$pkg/provenance.py"
-ln -s diagonal-fill.ply "$out/volume_boundary.ply"
-"$py" "$exp/repair_coordnet_caps.py" "$out" "$out/recovery-grid.npy" --repair-native-rims \
-    --workers 20 --output "$out/recovered-sides.ply" | tee "$out/contacts.log"
+"$py" "$pkg/native_contacts.py" merge
 "$py" "$pkg/check_sides.py"
 "$py" "$exp/refine_coordnet_sides.py" "$out" "$out/contact-sides.ply" "$out/rims.ply" \
     --rim-tolerance 0.00001 --workers 24

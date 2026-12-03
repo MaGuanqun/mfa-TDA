@@ -10,22 +10,31 @@ From the repository root on the Slurm login host, run
 bash src/fiber_surface/experiment/gray_scott_diagonal/submit
 ```
 
-The launcher prints four job IDs and an absolute output path under `build/gray-scott-bubbles/diagonal-replay.*`. Each invocation creates a new directory. The preparation job checks the five input SHA-256 digests. Sampling and front repair then run concurrently on fresh compute nodes. The last job waits for both, recovers the box contacts, caps and fills the volume, and computes and verifies the metrics. Each stage writes a `<stage>-<job>.log` in the printed directory. Allow about 2 GB of shared disk space per replay.
+The launcher prints five job IDs and a new directory under `build/gray-scott-bubbles/diagonal-replay.*`. Preparation verifies the five archived input checksums and builds the native tools. Front repair, three local contact marches and membership-grid sampling then run concurrently. The final job assembles and validates the surface and volume. Each stage writes a log in the output directory. The three contact jobs write `contacts-<array>_<index>.log`.
 
-The job scripts target the cluster's `general-cpu` partition. They request Intel Cascade Lake (`xeon_cascade_lake`) for the initial rim repair, local fronts, and diagonal fills, and AMD EPYC Bergamo (`epyc_bergamo`) for sampling, contact recovery, capping and validation. These match the original stages. Running every stage on Bergamo changed 51 final surface vertices by at most 1.02e-14 per coordinate and changed the binary checksums. They source the existing Spack setup and the repository's `load-env.sh`. They use the Python environment at `$HOME/enter/envs/siren/bin/python`. Set `SPACK_SETUP` or `GS_PYTHON` before submitting to use other installations. The Python dependencies are NumPy, SciPy, scikit-image, Matplotlib, VTK and CPU-capable PyTorch. The C++ targets are `fiber_repair_boundary` and `fiber_grid_recovery`, with TetGen 1.6.0 from the activated environment. The preparation job builds missing targets through the root CMake project. It selects the Eigen headers bundled with the activated MFA installation, as in the reference build.
+The scripts use the cluster's `general-cpu` partition, Intel Cascade Lake for the saved front-repair sequence, and AMD EPYC Bergamo for the local marches and volume checks. Each local march uses eight allocated CPUs. The scripts source Spack and `load-env.sh`, build through the root CMake project using the Eigen headers bundled with MFA, and use TetGen from the active environment. Set `SPACK_SETUP` or `GS_PYTHON` to override the defaults. The Python environment needs NumPy, SciPy, Matplotlib, VTK and CPU-capable PyTorch.
 
 ## Reconstruction
 
 1. Repair the checkpoint rims with the native boundary repair. Project eligible front tips onto their box face and the finite range edge, allowing at most `h` displacement. Keep moves passing the local triangle, projection and intersection checks.
 2. Repair the 13 remaining near-wall fronts at `h/2 = 0.005`. Try a strip to the wall, then retriangulate the adjacent ring if the strip fails. Partial cap assembly exposes two four-edge interior CA loops.
-3. Test both diagonals of each loop against the nearby mesh and fitted field. Choose the admissible diagonal with the smallest maximum normal deviation. The 85° waiver applies only to these four new triangles. Check that closing the eight interior edges preserves the box edges.
-4. Use the regenerated 401 × 401 × 201 field grid to recover three missing side-to-box contacts. Refit the rim chords to a tolerance of 0.00001, assemble all six box caps, and verify that the four diagonal triangles keep their original coordinates and winding.
+3. Test both diagonals of each loop against the nearby mesh and fitted field. Choose the admissible diagonal with the smallest maximum normal deviation. During this final interior fill the normal deviation ranks admissible diagonals and has no rejection threshold. The 85° limit applies during advancing-front meshing. Each fill must pass the field projection, triangle shape, incidence and intersection checks. Check that closing the eight interior edges preserves the box edges.
+4. Recover three missing box contacts with the same `fiber_find_seeds`, `fiber_trace_endpoint_fibers`, `fiber_march_surface` and `fiber_stitch_surface` tools used for MFA. The box-face search identified three neighborhoods. Each crop uses the fitted INR, its original normalization domain and the full range polygon. Stitching the selected side of that polygon enables the native corrector at the intersection of two box faces. Accept a complete component only when every exposed edge lies on a physical domain face and the crop encloses its entire coarse counterpart, if present. Refit the rim chords to a tolerance of 0.00001 and triangulate all six box caps.
 5. Build the shell containment tree, fill each material region with TetGen, preserve the cavities, and read the VTK exports back. Audit seven sites per triangle, sample 20,000 area-weighted side points, and compare cap footprints on a 0.0025 lattice. Compute membership IoU against the fitted field on the 200 × 200 × 100 grid and against the simulation on its 128 × 128 × 64 grid. Both comparisons include points on the box caps.
+
+The crop bounds and local steps are specific to this Gray–Scott query. The side at `xmin` stopped short of the full face contact. The other two components were absent from the coarse march. [Crop bounds and merge checks](native_contacts.py)
+
+| Domain contact | Range side | Local marching step |
+|---|---|---:|
+| `xmin` | BC | 0.005 |
+| `xmax` | BC | 0.00125 |
+| `ymin` and `tmin` | CA | 0.0016 |
 
 ## Outputs and verification
 
 | File in the new output directory | Contents |
 |---|---|
+| `contacts.json` | Local step and counts of replaced and marched triangles for each contact |
 | `diagonal-fill.json` | Selected vertex pairs, triangle IDs, local angle and projection checks |
 | `boundary.ply`, `fiber_surface.vtk` | Closed surface with side and cap labels |
 | `fiber_volume.vtk` | Tetrahedra with material region IDs and boundary face labels |
@@ -37,7 +46,7 @@ In ParaView, open `fiber_surface.vtk` and select the cell array `EdgeIds` under 
 
 In `fiber_volume.vtk`, select **Color By → EdgeIds** for the same boundary colors. A tetrahedron with a single distinct exterior label gets that ID. A cell with no exterior face gets −1, and a cell touching multiple exterior labels gets −2. The four components of the integer cell array `FaceEdgeIds` give the exact labels in VTK tetrahedron face order, with −1 on each interior face. `RegionId` identifies the material region throughout the volume.
 
-A successful replay ends with `"matches_reference": true`. The verifier checks SHA-256 equality of the diagonal-filled checkpoint and all three final mesh files. It compares every recorded count exactly and floating-point metrics with relative tolerance 1e-9 and absolute tolerance 1e-14. The reference has 434,508 surface triangles, zero open edges and self-intersections, 671,766 positive tetrahedra, and fitted/source IoUs of 0.9933678731 and 0.9364312971. Four diagonal faces exceed 85°, with a maximum of 100.4388°. The input checksums, reference metrics and raw-data provenance are in [input-sha256.txt](input-sha256.txt), [reference.json](reference.json) and [query.json](query.json).
+A successful replay ends with `"matches_reference": true`. The verifier checks SHA-256 equality of the diagonal-filled checkpoint and all three final mesh files. It compares every recorded count exactly and floating-point metrics with relative tolerance 1e-9 and absolute tolerance 1e-14. The reference has 435,710 surface triangles, zero open edges and self-intersections, 675,692 positive tetrahedra, and fitted/source IoUs of 0.9933526618 and 0.9364312971. Four diagonal faces exceed 85°, with a maximum of 100.4388°. The input checksums, reference metrics and raw-data provenance are in [input-sha256.txt](input-sha256.txt), [reference.json](reference.json) and [query.json](query.json).
 
 ## Origin of the open checkpoint
 

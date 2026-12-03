@@ -27,15 +27,10 @@ for field in ("A", "B"):
     config = config.replace(f"@MODEL_{field}@", str(run / "inputs" / f"model-{field}.pt"))
 (run / "stages/run.conf").write_text(config)
 PY
-bin="$PWD/build/src/fiber_surface"
-if [[ ! -x "$bin/fiber_grid_recovery" || ! -x "$bin/fiber_repair_boundary" ]]; then
-    # Two fresh replays may encounter the same missing targets.
-    mkdir -p build
-    (
-        flock 9
-        if [[ ! -x "$bin/fiber_grid_recovery" || ! -x "$bin/fiber_repair_boundary" ]]; then
-            source "$pkg/build-native.bash"
-            build_gray_scott_tools "$PWD/build"
-        fi
-    ) 9>build/.gray-scott-native-build.lock
-fi
+# Incremental builds also pick up changes to the staged native extractor.
+mkdir -p build
+(
+    flock 9
+    source "$pkg/build-native.bash"
+    build_gray_scott_tools "$PWD/build"
+) 9>build/.gray-scott-native-build.lock

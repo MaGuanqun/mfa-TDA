@@ -22,5 +22,6 @@ endif()
 CMAKE
     cmake -S . -B "$build_dir" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-flto=auto" \
         -Dmfa_thread=tbb -DEigen3_DIR="$eigen_config" -DCMAKE_NO_SYSTEM_FROM_IMPORTED=ON
-    cmake --build "$build_dir" -j 3 --target fiber_grid_recovery fiber_repair_boundary
+    cmake --build "$build_dir" -j 3 --target fiber_grid_recovery fiber_repair_boundary \
+        fiber_find_seeds fiber_trace_endpoint_fibers fiber_march_surface fiber_stitch_surface
 }

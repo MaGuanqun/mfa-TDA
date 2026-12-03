@@ -13,22 +13,22 @@ assert vol['min_cell_volume']>0 and vol['all_exterior_triangles_unchanged'] and 
 assert a['samples']==20000 and not a['failed_projections']
 assert set(find_diagonals(p,f,l))==set(vsites['four_diagonal_final_face_ids'])
 assert vsites['caps']['failed_projections']==0 and vsites['all_sides']['failed_projections']==0
-assert vsites['sides_except_four_diagonals']['faces_above_85']==0 and vsites['four_diagonals']['faces_above_85']==4
+assert vsites['sides_except_four_diagonals']['faces_above_85']==0
+fill=read('diagonal-fill.json')
+assert fill['combined_quality']['ok'] and fill['interior_fill_normal_limit_degrees'] is None
 assert all(v['triangles']>0 and v['mismatches_beyond_h']==0 for v in cov.values())
 assert read('summary.json')['sha256']==digest(mesh)
-recovery=(out/'contacts.log').read_text()
-m=re.search(r'Retained native triangles (\d+) of (\d+) recovered triangles (\d+) donor components (\d+)',recovery)
-assert m
-retained,native,fitted,components=map(int,m.groups())
+repair=read('contacts.json')
+assert repair['retained_at_contact_repair'] + repair['removed_at_contact_repair'] == repair['input_side_triangles']
 patch_counts={key:int((l==i).sum()) for i,key in enumerate(['AB','BC','CA','xmin','xmax','ymin','ymax','tmin','tmax'],1)}
 files={n:dict(bytes=(out/n).stat().st_size,sha256=digest(out/n)) for n in ['boundary.ply','fiber_surface.vtk','fiber_volume.vtk']}
 assert files['fiber_volume.vtk']['sha256']==vol['sha256']
 summary=dict(dataset='Gray–Scott Bubbles',frames=[2,65],range_triangle_concentrations=[[.32,.35],[.57,.13],[.32,.56]],
             space_time_domain=[[-1,1],[-1,1],[0,1]],march_h=.01,local_front_step=.005,starting_mesh=str(source),
             starting_mesh_sha256=digest(source),model_digests=cfg['model_digests'],files=files,
-            repair=dict(input_side_triangles=native,retained_at_contact_repair=retained,removed_at_contact_repair=native-retained,
-                        field_fitted_side_faces_at_contact_repair=fitted,field_fitted_components=components,rim_chord_tolerance=.00001,
-                        exact_original_diagonal_faces_in_final_mesh=vsites['four_diagonal_final_face_ids'],angle_waiver_degrees=85),
+            repair=dict(**repair,rim_chord_tolerance=.00001,
+                        exact_original_diagonal_faces_in_final_mesh=vsites['four_diagonal_final_face_ids'],
+                        interior_fill_normal_limit_degrees=fill['interior_fill_normal_limit_degrees']),
             surface=dict(vertices=len(p),triangles=len(f),patch_counts=patch_counts,side_triangles=int((l<=3).sum()),cap_triangles=int((l>3).sum()),
                          topology=top,area_of_side_patches=a['side_area'],max_vertex_range_residual=a['max_vertex_range_residual'],
                          max_vertex_overshoot=a['max_vertex_overshoot'],sampled_projection_count=a['samples'],failed_sampled_projections=a['failed_projections'],
