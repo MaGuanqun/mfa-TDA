@@ -11,6 +11,7 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib import font_manager
 from matplotlib.collections import PolyCollection
 import numpy as np
 import torch
@@ -101,10 +102,19 @@ def main(args):
     cutter.SetInputConnection(reader.GetOutputPort())
     cutter.GenerateTrianglesOn()
     cutter.SetOutputPointsPrecision(vtk.vtkAlgorithm.DOUBLE_PRECISION)
-    plt.rcParams["pdf.fonttype"] = 42
-    fig = plt.figure(figsize=(3.52, 2.73), layout="constrained")
-    layout = fig.add_gridspec(2, 3, height_ratios=(1, .9))
-    profile = fig.add_subplot(layout[1, :])
+    windows_font = Path("/mnt/c/Windows/Fonts/times.ttf")
+    if windows_font.is_file():
+        font_manager.fontManager.addfont(windows_font)
+    font_manager.findfont("Times New Roman", fallback_to_default=False)
+    plt.rcParams.update({"font.family": "Times New Roman", "pdf.fonttype": 42})
+    section_color = "#e19aa7"
+    fig = plt.figure(figsize=(3.52, 2.23))
+    maps = fig.add_gridspec(1, 3, left=.121, right=.966, bottom=.52, top=.92, wspace=.19)
+    # The original profile measured 214.22 by 74.11 points at column width.
+    profile_width = 214.22 * .8 / (72 * fig.get_figwidth())
+    profile_height = 74.11 * .8 * .8 / (72 * fig.get_figheight())
+    profile_left = (maps.left + maps.right - profile_width) / 2
+    profile = fig.add_axes((profile_left, .10, profile_width, profile_height))
     picks = [len(times)//10, len(times)//2, 9*len(times)//10]
     areas = []
     field_percent = 100 * target.mean(axis=(1, 2))
@@ -112,20 +122,28 @@ def main(args):
         triangles, area = mesh_section(cutter, plane, time)
         areas.append(100 * area / np.prod(hi[:2] - lo[:2]))
         if i in picks:
-            ax = fig.add_subplot(layout[0, picks.index(i)])
-            ax.add_collection(PolyCollection(triangles, facecolors="#216b78", edgecolors="none",
+            ax = fig.add_subplot(maps[0, picks.index(i)])
+            ax.add_collection(PolyCollection(triangles, facecolors=section_color, edgecolors="none",
                                              antialiaseds=False, rasterized=True))
             ax.set(xlim=(lo[0], hi[0]), ylim=(lo[1], hi[1]), aspect="equal", xticks=[], yticks=[])
-            ax.set_title(f"$t={time:.2f}$", fontsize=8, pad=3)
+            ax.set_title(f"t = {time:.2f}", fontsize=8, pad=3)
             for spine in ax.spines.values():
                 spine.set_color("#888888")
-    profile.plot(times, areas, color="#216b78", linewidth=1.5, label="Tetrahedral section")
-    profile.plot(times, field_percent, color="#a34c15", marker=".", markersize=2.5,
+    profile.plot(times, areas, color=section_color, linewidth=1.5, label="Tetrahedral section")
+    profile.plot(times, field_percent, color="#a34c15", marker=".", markersize=4.5,
                  linestyle="none", label="Field samples")
-    profile.scatter(times[picks], np.array(areas)[picks], s=10, color="#216b78")
-    profile.set(xlim=(lo[2], hi[2]), xlabel="Normalized time", ylabel="Area selected (%)")
-    profile.legend(frameon=False, loc="best", fontsize=6.5)
+    for i, offset in zip(picks, [(10, -16), (0, 15), (-6, 15)]):
+        profile.annotate(f"t = {times[i]:.2f}", xy=(times[i], areas[i]),
+                         xytext=offset, textcoords="offset points", ha="center", va="center",
+                         fontsize=7, arrowprops=dict(arrowstyle="->", lw=.65, shrinkB=1.5))
+    profile.set(xlim=(lo[2], hi[2]), xticks=[], xlabel="Time", ylabel="Area selected (%)")
+    profile.legend(frameon=False, loc="lower center", bbox_to_anchor=(.5, 1.05),
+                   ncol=2, borderaxespad=0, fontsize=6.5)
     profile.spines[["top", "right"]].set_visible(False)
+    for base, tip in [((1, 0), (1.035, 0)), ((0, 1), (0, 1.12))]:
+        profile.annotate("", xy=tip, xytext=base, xycoords="axes fraction", annotation_clip=False,
+                         arrowprops=dict(arrowstyle="-|>", color="black", lw=.8, mutation_scale=8,
+                                         shrinkA=0, shrinkB=0))
     profile.tick_params(labelsize=7)
     for axis in (profile.xaxis, profile.yaxis):
         axis.label.set_size(8)
